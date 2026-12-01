@@ -1,5 +1,17 @@
 # Foz Personal Assistant — Roadmap
 
+## Reference projects
+
+- **Mika** — <https://github.com/wangzan101/Mika>
+  Open-source Android AI agent ("on-device agent that operates apps and the web").
+  Apache-2.0. Notable architecture (docs/dev/architecture.md): remote LLM providers
+  (OpenAI-compatible / Anthropic / Gemini, native tool calling) instead of on-device
+  models; a background **virtual display** created by a shell-privileged phone helper
+  (wireless debugging, paired once) so it operates apps without touching the user's
+  screen; accessibility used to read that display; agent runtime with task
+  service/run records, action verification, waits and retries. Inspires the
+  screen-control direction and a possible future remote-provider engine.
+
 ## Current Status (shipped, branch `feature/personal-assistant`)
 
 - **Phase 1** — Infra: MediaPipe tasks-genai 0.10.35 (Gemma 3 1B int4, GPU→CPU fallback),
