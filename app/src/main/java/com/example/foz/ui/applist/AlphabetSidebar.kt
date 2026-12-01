@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.foz.R
@@ -50,6 +51,8 @@ fun AlphabetSidebar(
     onInteractionEnded: () -> Unit = {},
     showVariablePadding: Boolean = false,
     hapticsEnabled: Boolean = true,
+    gestureWidth: Dp = 24.dp,
+    contentEndPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val letters = remember(availableLetters) { listOf('★') + availableLetters }
@@ -90,7 +93,7 @@ fun AlphabetSidebar(
 
     Column(
         modifier = modifier
-            .width(24.dp)
+            .width(gestureWidth)
             .fillMaxHeight()
             .semantics {
                 contentDescription = sidebarDesc
@@ -98,6 +101,7 @@ fun AlphabetSidebar(
             .pointerInput(letters) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    down.consume()
                     updateSelection(down.position.y, size.height.toFloat(), isInitial = true)
                     
                     while (true) {
@@ -108,6 +112,7 @@ fun AlphabetSidebar(
                             updateSelection(change.position.y, size.height.toFloat())
                             change.consume()
                         } else if (event.type == PointerEventType.Release || !change.pressed) {
+                            change.consume()
                             currentOnSelectedIndexChange(-1)
                             currentOnInteractionEnded()
                             break
@@ -115,9 +120,10 @@ fun AlphabetSidebar(
                     }
                 }
             }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 2.dp)
+            .padding(end = contentEndPadding),
         verticalArrangement = Arrangement.SpaceEvenly,
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = if (contentEndPadding > 0.dp) Alignment.End else Alignment.CenterHorizontally
     ) {
         letters.forEachIndexed { index, letter ->
             val (offset, scale) = if (showVariablePadding && selectedIndex != -1) {
@@ -136,7 +142,7 @@ fun AlphabetSidebar(
             Text(
                 text = letter.toString(),
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = if (index == 0) 10.sp else MaterialTheme.typography.labelSmall.fontSize,
+                fontSize = if (index == 0) 11.sp else 13.sp,
                 color = if (!isVisible) Color.Transparent else if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 fontWeight = if (index == 0) FontWeight.Bold else if (selectedIndex == index) FontWeight.ExtraBold else FontWeight.SemiBold,
                 modifier = Modifier

@@ -82,13 +82,28 @@ class MediaSessionListenerService : NotificationListenerService() {
             val models = notifications.map { sbn ->
                 val extras = sbn.notification.extras
                 val actions = sbn.notification.actions?.map { action ->
+                    val remoteInput = action.remoteInputs?.firstOrNull()
                     NotificationActionModel(
                         title = action.title,
-                        actionIntent = action.actionIntent
+                        actionIntent = action.actionIntent,
+                        remoteInputKey = remoteInput?.resultKey,
+                        remoteInputLabel = remoteInput?.label
                     )
                 } ?: emptyList()
 
                 val largeIcon = sbn.notification.getLargeIcon()?.loadDrawable(this)?.let { drawable ->
+                    val bitmap = android.graphics.Bitmap.createBitmap(
+                        drawable.intrinsicWidth.coerceAtLeast(1),
+                        drawable.intrinsicHeight.coerceAtLeast(1),
+                        android.graphics.Bitmap.Config.ARGB_8888
+                    )
+                    val canvas = android.graphics.Canvas(bitmap)
+                    drawable.setBounds(0, 0, canvas.width, canvas.height)
+                    drawable.draw(canvas)
+                    bitmap
+                }
+
+                val smallIcon = sbn.notification.smallIcon?.loadDrawable(this)?.let { drawable ->
                     val bitmap = android.graphics.Bitmap.createBitmap(
                         drawable.intrinsicWidth.coerceAtLeast(1),
                         drawable.intrinsicHeight.coerceAtLeast(1),
@@ -115,8 +130,23 @@ class MediaSessionListenerService : NotificationListenerService() {
                     isClearable = sbn.isClearable,
                     actions = actions,
                     largeIcon = largeIcon,
+                    smallIcon = smallIcon,
                     contentIntent = intent
                 )
+            }
+            .filter { notification ->
+                val hasContent = !notification.title.isNullOrBlank() ||
+                    !notification.text.isNullOrBlank() ||
+                    notification.actions.isNotEmpty()
+
+                val isSystemPackage = notification.packageName.startsWith("com.xiaomi.") ||
+                    notification.packageName.startsWith("com.miui.")
+
+                val hasIcon = notification.largeIcon != null || notification.smallIcon != null
+
+                val isProblematic = !notification.isClearable && (!hasIcon || isSystemPackage)
+
+                hasContent && !isProblematic
             }
             NotificationRepository.getInstance().updateNotifications(models)
         } catch (e: Exception) {
@@ -127,6 +157,7 @@ class MediaSessionListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         Log.d("MediaSessionListener", "Listener disconnected")
+        requestRebind(ComponentName(this, MediaSessionListenerService::class.java))
         instance = null
     }
 }

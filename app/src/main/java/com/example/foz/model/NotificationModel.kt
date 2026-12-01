@@ -4,8 +4,13 @@ import android.app.PendingIntent
 
 data class NotificationActionModel(
     val title: CharSequence?,
-    val actionIntent: PendingIntent?
-)
+    val actionIntent: PendingIntent?,
+    val remoteInputKey: String? = null,
+    val remoteInputLabel: CharSequence? = null
+) {
+    val hasRemoteInput: Boolean
+        get() = remoteInputKey != null
+}
 
 data class NotificationModel(
     val key: String,
@@ -17,5 +22,6 @@ data class NotificationModel(
     val isClearable: Boolean,
     val actions: List<NotificationActionModel> = emptyList(),
     val largeIcon: android.graphics.Bitmap? = null,
+    val smallIcon: android.graphics.Bitmap? = null,
     val contentIntent: PendingIntent? = null
 )

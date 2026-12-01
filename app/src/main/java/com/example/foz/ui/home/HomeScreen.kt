@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Close
@@ -35,10 +37,12 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,10 +58,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -69,7 +76,9 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.foz.R
@@ -80,17 +89,38 @@ import com.example.foz.ui.applist.AlphabetSidebar
 import com.example.foz.ui.components.FozBottomSheet
 import com.example.foz.ui.home.components.AppActionDialog
 import com.example.foz.ui.home.components.AppListItem
+import com.example.foz.ui.home.components.AddToFolderSheet
+import com.example.foz.ui.home.components.AgendaContent
+import com.example.foz.ui.home.components.BreakReminderCard
+import com.example.foz.ui.home.components.CalendarPreviewCard
+import com.example.foz.ui.home.components.FolderActionsSheet
+import com.example.foz.ui.home.components.FolderContent
+import com.example.foz.ui.home.components.FolderItem
 import com.example.foz.ui.home.components.CustomButton
+import com.example.foz.ui.home.components.DrawerItem
 import com.example.foz.ui.home.components.FavoriteAppItem
 import com.example.foz.ui.home.components.HomeHeader
 import com.example.foz.ui.home.components.MediaControlCard
+import com.example.foz.ui.home.components.NotificationSummaryCard
+import com.example.foz.ui.home.components.SuggestedAppsRow
 import com.example.foz.ui.home.components.WeatherForecastContent
+import com.example.foz.ui.home.components.WidgetPanel
+import com.example.foz.ui.home.components.buildDrawerItems
+import com.example.foz.ui.home.components.buildLazySectionIndexes
 import com.example.foz.ui.home.onboarding.InitialOnboardingScreen
-import com.example.foz.ui.home.onboarding.LauncherOnboardingCard
+import com.example.foz.ui.home.onboarding.LauncherDefaultSheet
 import com.example.foz.ui.home.panels.SwipeUpPanel
+import com.example.foz.ui.theme.HORIZONTAL_PADDING
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
+
+private val AlphabetGestureWidth = HORIZONTAL_PADDING
+private val AlphabetContentEndPadding = 20.dp
+private val SwipeZoneEdgeInset = 64.dp
+
+// Bottom inset for both alphabet sidebars (28dp original + 16dp extra breathing room).
+private val ALPHABET_BOTTOM_MARGIN = 44.dp
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -117,14 +147,13 @@ fun HomeScreen(
     onHideApp: (AppInfo, Boolean) -> Unit,
     onSetCustomIcon: (AppInfo, String?) -> Unit,
     onSetAppToSelectIcon: (AppInfo?) -> Unit,
-    onAddWidget: () -> Unit,
     onRemoveWidget: (Int) -> Unit,
     onMoveWidget: (Int, Int) -> Unit,
     onResizeWidget: (Int, Int) -> Unit,
+    onSetWidgetDragResize: (Int, Boolean) -> Unit,
     onConfigureWidget: (Int) -> Unit,
     onOpenWallpaperPicker: () -> Unit,
     onRequestLauncherRole: () -> Unit,
-    onOpenLauncherSettings: () -> Unit,
     onDismissLauncherOnboarding: () -> Unit,
     onToggleOnboardingFavorite: (AppInfo) -> Unit,
     onCompleteInitialOnboarding: () -> Unit,
@@ -137,8 +166,13 @@ fun HomeScreen(
     onShowAppNotifications: (String?) -> Unit,
     onDismissNotification: (String) -> Unit,
     onDismissAllNotifications: (String) -> Unit,
-    onTriggerNotificationAction: (com.example.foz.model.NotificationActionModel) -> Unit,
+    onTriggerNotificationAction: (com.example.foz.model.NotificationActionModel, String?) -> Unit,
     onTriggerNotificationContent: (com.example.foz.model.NotificationModel) -> Unit,
+    onMuteApp: (AppInfo, Boolean) -> Unit,
+    onOpenContact: (com.example.foz.model.ContactInfo) -> Unit,
+    onSearchWeb: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onDismissBreakReminder: () -> Unit,
     onClearError: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onShowWeatherForecast: () -> Unit = {},
@@ -152,6 +186,19 @@ fun HomeScreen(
     onAssistantStopVoice: () -> Unit = {},
     onAssistantStopGeneration: () -> Unit = {},
     onAssistantConfirm: (Boolean) -> Unit = {},
+    onShowAgenda: () -> Unit = {},
+    onDismissAgenda: () -> Unit = {},
+    onRequestCalendarPermission: () -> Unit = {},
+    onOpenFolder: (String) -> Unit = {},
+    onDismissFolder: () -> Unit = {},
+    onShowFolderActions: (String?) -> Unit = {},
+    onRenameFolder: (String, String) -> Unit = { _, _ -> },
+    onDeleteFolder: (String) -> Unit = {},
+    onMoveFolder: (String, Int) -> Unit = { _, _ -> },
+    onAddAppToFolder: (AppInfo, String) -> Unit = { _, _ -> },
+    onRemoveAppFromFolder: (AppInfo, String) -> Unit = { _, _ -> },
+    onCreateFolder: (String, AppInfo?) -> Unit = { _, _ -> },
+    onShowFolderPicker: (AppInfo?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val timeFormatter = remember(state.clockUse24h) {
@@ -165,10 +212,13 @@ fun HomeScreen(
     }
     
     val appListState = rememberLazyListState()
+    val drawerItems = remember(state.filteredApps) { buildDrawerItems(state.filteredApps) }
+    val lazySectionIndexes = remember(drawerItems) { buildLazySectionIndexes(drawerItems) }
     val coroutineScope = rememberCoroutineScope()
     var interactingLetter by remember { mutableStateOf<Char?>(null) }
     var sidebarSelectedIndex by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
     val haptics = LocalHapticFeedback.current
+    val swipeStartedInCenter = remember { booleanArrayOf(false) }
     
     val drawerCloseOnPullConnection = remember(state.drawerOpen, appListState) {
         object : NestedScrollConnection {
@@ -190,6 +240,9 @@ fun HomeScreen(
     BackHandler(enabled = true) {
         when {
             state.selectedApp != null -> onDismissAppActions()
+            state.folderPickerForApp != null -> onShowFolderPicker(null)
+            state.showFolderActions != null -> onShowFolderActions(null)
+            state.openFolderId != null -> onDismissFolder()
             state.swipeUpPanelOpen -> onCloseSwipeUpPanel()
             state.drawerOpen -> onCloseDrawer()
             // Consumes back press when on home screen to prevent accidental exits or "refreshes"
@@ -202,10 +255,10 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(state.requestedSectionLetter, state.sectionIndexes, state.drawerOpen) {
+    LaunchedEffect(state.requestedSectionLetter, lazySectionIndexes, state.drawerOpen) {
         if (!state.drawerOpen) return@LaunchedEffect
         val letter = state.requestedSectionLetter ?: return@LaunchedEffect
-        state.sectionIndexes[letter]?.let { index ->
+        lazySectionIndexes[letter]?.let { index ->
             appListState.scrollToItem(index, scrollOffset = 0)
         }
         onRequestedSectionConsumed()
@@ -227,7 +280,7 @@ fun HomeScreen(
             if (letter == '★') {
                 onCloseDrawer()
             } else {
-                state.sectionIndexes[letter]?.let { index ->
+                lazySectionIndexes[letter]?.let { index ->
                     coroutineScope.launch {
                         appListState.scrollToItem(
                             index = index,
@@ -262,6 +315,19 @@ fun HomeScreen(
                     )
                 }
             }
+            .pointerInput(Unit) {
+                val edgeInsetPx = SwipeZoneEdgeInset.toPx()
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.firstOrNull { it.changedToDown() }
+                        if (down != null && event.changes.count { it.pressed } == 1) {
+                            swipeStartedInCenter[0] =
+                                down.position.x in edgeInsetPx..(size.width - edgeInsetPx)
+                        }
+                    }
+                }
+            }
             .pointerInput(state.drawerOpen, state.swipeUpPanelOpen, state.swipeDownEnabled, state.swipeUpEnabled) {
                 if (state.drawerOpen || state.swipeUpPanelOpen) return@pointerInput
                 var totalDrag = 0f
@@ -270,12 +336,14 @@ fun HomeScreen(
                         totalDrag += dragAmount
                     },
                     onDragEnd = {
-                        if (state.swipeUpEnabled && totalDrag < -120f) {
-                            if (state.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onSwipeUp()
-                        } else if (state.swipeDownEnabled && totalDrag > 120f) {
-                            if (state.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onSwipeDown()
+                        if (swipeStartedInCenter[0]) {
+                            if (state.swipeUpEnabled && totalDrag < -120f) {
+                                if (state.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipeUp()
+                            } else if (state.swipeDownEnabled && totalDrag > 120f) {
+                                if (state.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipeDown()
+                            }
                         }
                         totalDrag = 0f
                     }
@@ -292,28 +360,122 @@ fun HomeScreen(
             return@Box
         }
         
+        val homeScrollState = rememberScrollState()
+        
+        val homeSwipeConnection = remember(state.swipeUpEnabled, state.swipeDownEnabled, state.hapticsEnabled, homeScrollState.value, homeScrollState.maxValue) {
+            object : NestedScrollConnection {
+                var accumulated = 0f
+                var fired = false
+                var overscrollAccumulated = 0f
+                var overscrollFired = false
+                
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput) {
+                        if (!swipeStartedInCenter[0]) {
+                            accumulated = 0f
+                            fired = false
+                            overscrollAccumulated = 0f
+                            overscrollFired = false
+                            return Offset.Zero
+                        }
+                        val delta = available.y
+                        val isAtTop = homeScrollState.value == 0
+                        val isAtBottom = homeScrollState.value == homeScrollState.maxValue
+                        
+                        if (!fired) {
+                            if (accumulated != 0f && (delta == 0f || (delta > 0f) != (accumulated > 0f))) {
+                                accumulated = 0f
+                                fired = false
+                            }
+                            accumulated += delta
+                            if (accumulated < -120f || accumulated > 120f) {
+                                fired = true
+                                if (state.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (accumulated < 0f) {
+                                    if (isAtTop) onSwipeUp()
+                                } else {
+                                    if (isAtBottom) onSwipeDown()
+                                }
+                            }
+                        }
+                        
+                        if (isAtBottom && !overscrollFired && delta > 0f && consumed.y < 1f) {
+                            overscrollAccumulated += delta
+                            if (overscrollAccumulated > 120f) {
+                                overscrollFired = true
+                                if (state.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipeDown()
+                            }
+                        } else if (delta <= 0f || consumed.y >= 1f || !isAtBottom) {
+                            overscrollAccumulated = 0f
+                            overscrollFired = false
+                        }
+                    }
+                    return Offset.Zero
+                }
+                
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    accumulated = 0f
+                    fired = false
+                    overscrollAccumulated = 0f
+                    overscrollFired = false
+                    return Velocity.Zero
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 28.dp),
+                .padding(vertical = 16.dp),
         ) {
-            if (!state.drawerOpen) {
-                Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+            if (!state.drawerOpen && !state.swipeUpPanelOpen) {
+                Box(modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)) {
                     HomeHeader(
                         state = state,
                         appListState = appListState,
                         timeFormatter = timeFormatter,
                         dateFormatter = dateFormatter,
+                        drawerItems = drawerItems,
                         modifier = Modifier.fillMaxWidth(),
                         onLaunchApp = onLaunchApp,
                         onCloseDrawer = onCloseDrawer,
                         onShowWeatherForecast = onShowWeatherForecast,
+                        onShowAgenda = onShowAgenda,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .nestedScroll(homeSwipeConnection)
+                        .verticalScroll(homeScrollState),
+                ) {
+                if (widgetViews.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    WidgetPanel(
+                        widgetViews = widgetViews,
+                        widgetHeights = state.widgetHeights,
+                        widgetDragResize = state.widgetDragResize,
+                        panelHeightDp = state.widgetPanelHeightDp,
+                        onRemoveWidget = onRemoveWidget,
+                        onMoveWidget = onMoveWidget,
+                        onResizeWidget = onResizeWidget,
+                        onSetWidgetDragResize = onSetWidgetDragResize,
+                        onConfigureWidget = onConfigureWidget,
+                        modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)
                     )
                 }
                 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                if (state.mediaState != null && !state.mediaDismissed) {
+                if (state.mediaCardEnabled && state.mediaState != null && !state.mediaDismissed &&
+                    (state.mediaState.isPlaying || state.mediaState.title != null || state.mediaState.artist != null)) {
                     MediaControlCard(
                         state = state.mediaState,
                         onPlayPause = onMediaPlayPause,
@@ -326,25 +488,86 @@ fun HomeScreen(
                     NotificationAccessPrompt(onOpenSettings = onOpenNotificationSettings)
                     Spacer(modifier = Modifier.height(16.dp))
                 }
-            }
-            
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .nestedScroll(drawerCloseOnPullConnection)
-            ) {
-                MainContentArea(
-                    state = state,
-                    appListState = appListState,
-                    interactingLetter = interactingLetter,
-                    onLaunchApp = onLaunchApp,
-                    onLongPressApp = onLongPressApp,
-                    onShowAppNotifications = onShowAppNotifications,
-                    onCloseDrawer = onCloseDrawer,
-                    onOpenWallpaperPicker = onOpenWallpaperPicker,
-                    onOpenSettings = onOpenSettings
-                )
+
+                if (state.showBreakReminder) {
+                    Box(modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)) {
+                        BreakReminderCard(
+                            usageTodayMs = state.usageTodayMs,
+                            onDismiss = onDismissBreakReminder
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                if (state.suggestedApps.isNotEmpty()) {
+                    Box(modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)) {
+                        SuggestedAppsRow(
+                            apps = state.suggestedApps,
+                            onLaunchApp = onLaunchApp,
+                            onLongPressApp = onLongPressApp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                if (state.calendarPreviewEnabled &&
+                    state.isCalendarPermissionGranted &&
+                    state.calendarEvents.isNotEmpty()
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)) {
+                        CalendarPreviewCard(
+                            events = state.calendarEvents.take(state.calendarPreviewCount),
+                            onOpenAgenda = onShowAgenda
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                if (state.notificationSummaryEnabled && state.notificationSummary.isNotEmpty()) {
+                    Box(modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)) {
+                        NotificationSummaryCard(
+                            summary = state.notificationSummary,
+                            apps = state.allApps,
+                            onShowAppNotifications = onShowAppNotifications
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                Box(modifier = Modifier.padding(horizontal = HORIZONTAL_PADDING)) {
+                    FavoritesList(
+                        state = state,
+                        onLaunchApp = onLaunchApp,
+                        onLongPressApp = onLongPressApp,
+                        onShowAppNotifications = onShowAppNotifications,
+                        onOpenFolder = onOpenFolder,
+                        onShowFolderActions = onShowFolderActions
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                }
+            } else if (state.drawerOpen) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = HORIZONTAL_PADDING)
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .nestedScroll(drawerCloseOnPullConnection)
+                ) {
+                    AppDrawerList(
+                        state = state,
+                        appListState = appListState,
+                        drawerItems = drawerItems,
+                        interactingLetter = interactingLetter,
+                        onLaunchApp = onLaunchApp,
+                        onLongPressApp = onLongPressApp,
+                        onShowAppNotifications = onShowAppNotifications,
+                        onCloseDrawer = onCloseDrawer,
+                        onOpenWallpaperPicker = onOpenWallpaperPicker,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
             }
 
             if (!state.drawerOpen && state.assistantEnabled && state.assistantMicButtonVisible) {
@@ -371,19 +594,9 @@ fun HomeScreen(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
-            
-            if (!state.drawerOpen && state.launcherStatusChecked && !state.isLauncherDefault) {
-                LauncherOnboardingCard(
-                    dismissed = state.launcherOnboardingDismissed,
-                    onRequestLauncherRole = onRequestLauncherRole,
-                    onOpenLauncherSettings = onOpenLauncherSettings,
-                    onDismiss = onDismissLauncherOnboarding
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
         }
 
-        val sidebarPadding = (28 + 228).dp
+        val sidebarPadding = (28 + 212).dp
         
         AlphabetSidebar(
             onLetterSelected = onLetterSelected,
@@ -398,10 +611,11 @@ fun HomeScreen(
             onInteractionStarted = { letter -> onLetterSelected(letter) },
             onInteractionEnded = { interactingLetter = null },
             hapticsEnabled = state.hapticsEnabled,
+            gestureWidth = AlphabetGestureWidth,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxHeight()
-                .padding(top = sidebarPadding, bottom = 28.dp)
+                .padding(start = 0.dp, top = sidebarPadding, bottom = ALPHABET_BOTTOM_MARGIN)
         )
         AlphabetSidebar(
             onLetterSelected = onLetterSelected,
@@ -410,37 +624,46 @@ fun HomeScreen(
                 state.sectionIndexes.keys.filter { it in 'A'..'Z' || it == '#' }.sortedBy { if (it == '#') '{' else it }
             },
             isDrawerOpen = state.drawerOpen,
+            isVisible = !state.swipeUpPanelOpen,
             selectedIndex = sidebarSelectedIndex,
             onSelectedIndexChange = { sidebarSelectedIndex = it },
             onInteractionStarted = { letter -> onLetterSelected(letter) },
             onInteractionEnded = { interactingLetter = null },
             showVariablePadding = true,
             hapticsEnabled = state.hapticsEnabled,
+            gestureWidth = AlphabetGestureWidth,
+            contentEndPadding = AlphabetContentEndPadding,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .fillMaxHeight()
-                .padding(top = sidebarPadding, bottom = 28.dp)
+                .padding(top = sidebarPadding, bottom = ALPHABET_BOTTOM_MARGIN)
         )
 
         SwipeUpPanelOverlay(
             visible = state.swipeUpPanelOpen,
             query = state.searchQuery,
             filteredApps = state.filteredApps,
+            searchContacts = state.searchContacts,
+            instantAnswer = state.instantAnswer,
+            instantAnswerLoading = state.instantAnswerLoading,
             onLaunchApp = onLaunchApp,
             onLongPressApp = onLongPressApp,
+            onOpenContact = onOpenContact,
+            onSearchWeb = onSearchWeb,
+            onOpenUrl = onOpenUrl,
             appIconSize = state.appIconSizeDp,
-            widgetViews = widgetViews,
-            widgetHeights = state.widgetHeights,
             onSearchChange = onSearchChange,
-            onAddWidget = onAddWidget,
-            onRemoveWidget = onRemoveWidget,
-            onMoveWidget = onMoveWidget,
-            onResizeWidget = onResizeWidget,
-            onConfigureWidget = onConfigureWidget,
             onClose = onCloseSwipeUpPanel
         )
 
-        if (state.showWeatherForecast && state.weather != null) {
+        if (state.launcherStatusChecked && !state.isLauncherDefault && !state.launcherOnboardingDismissed) {
+            LauncherDefaultSheet(
+                onSetAsDefault = onRequestLauncherRole,
+                onDismiss = onDismissLauncherOnboarding
+            )
+        }
+
+        if (state.showWeatherForecast && state.weatherEnabled && state.weather != null) {
             FozBottomSheet(onDismiss = onDismissWeatherForecast) {
                 WeatherForecastContent(weather = state.weather)
             }
@@ -487,7 +710,63 @@ fun HomeScreen(
             )
         }
 
+        if (state.showAgenda) {
+            FozBottomSheet(onDismiss = onDismissAgenda) {
+                AgendaContent(
+                    events = state.calendarEvents,
+                    isPermissionGranted = state.isCalendarPermissionGranted,
+                    onRequestPermission = onRequestCalendarPermission
+                )
+            }
+        }
+
+        val openFolderId = state.openFolderId
+        if (openFolderId != null) {
+            state.folders.find { it.id == openFolderId }?.let { folder ->
+                FozBottomSheet(onDismiss = onDismissFolder) {
+                    FolderContent(
+                        folder = folder,
+                        apps = state.allApps,
+                        onLaunchApp = onLaunchApp,
+                        onLongPressApp = onLongPressApp,
+                        onRemoveApp = { app -> onRemoveAppFromFolder(app, folder.id) },
+                        onDismiss = onDismissFolder
+                    )
+                }
+            }
+        }
+
+        val folderActionsId = state.showFolderActions
+        if (folderActionsId != null) {
+            val actionFolderIndex = state.folders.indexOfFirst { it.id == folderActionsId }
+            if (actionFolderIndex != -1) {
+                FozBottomSheet(onDismiss = { onShowFolderActions(null) }) {
+                    FolderActionsSheet(
+                        folder = state.folders[actionFolderIndex],
+                        folderIndex = actionFolderIndex,
+                        folderCount = state.folders.size,
+                        onRename = { name -> onRenameFolder(folderActionsId, name) },
+                        onDelete = { onDeleteFolder(folderActionsId) },
+                        onMove = { direction -> onMoveFolder(folderActionsId, direction) },
+                        onDismiss = { onShowFolderActions(null) }
+                    )
+                }
+            }
+        }
+
+        state.folderPickerForApp?.let { pickerApp ->
+            FozBottomSheet(onDismiss = { onShowFolderPicker(null) }) {
+                AddToFolderSheet(
+                    folders = state.folders,
+                    onPick = { folder -> onAddAppToFolder(pickerApp, folder.id) },
+                    onCreate = { name -> onCreateFolder(name, pickerApp) },
+                    onDismiss = { onShowFolderPicker(null) }
+                )
+            }
+        }
+
         state.selectedApp?.let { selectedApp ->
+            val appFolder = state.folders.find { it.packageNames.contains(selectedApp.packageName) }
             AppActionDialog(
                 selectedApp = selectedApp,
                 pinnedPackageNames = state.pinnedPackageNames,
@@ -502,7 +781,19 @@ fun HomeScreen(
                 onRenameApp = { onSetAppToRename(it) },
                 onHideApp = { onHideApp(it, !state.hiddenApps.contains(it.packageName)) },
                 onChangeIcon = { onSetAppToSelectIcon(it) },
-                isIconPackActive = state.iconPackPackageName != null
+                onToggleMute = { onMuteApp(it, !state.mutedApps.contains(it.packageName)) },
+                isMuted = state.mutedApps.contains(selectedApp.packageName),
+                isIconPackActive = state.iconPackPackageName != null,
+                isInFolder = appFolder != null,
+                onAddToFolder = { app ->
+                    onDismissAppActions()
+                    onShowFolderPicker(app)
+                },
+                onRemoveFromFolder = { app ->
+                    appFolder?.let { folder -> onRemoveAppFromFolder(app, folder.id) }
+                    onDismissAppActions()
+                },
+                onOpenSettings = onOpenSettings
             )
         }
 
@@ -514,6 +805,7 @@ fun HomeScreen(
                     appName = appName,
                     packageName = appNotificationsPackage,
                     notifications = notifications,
+                    quickRepliesEnabled = state.quickRepliesEnabled,
                     onDismiss = { onShowAppNotifications(null) },
                     onDismissNotification = onDismissNotification,
                     onDismissAll = { 
@@ -684,9 +976,10 @@ fun IconPickerModal(
 
 
 @Composable
-private fun MainContentArea(
+private fun AppDrawerList(
     state: LauncherUiState,
     appListState: androidx.compose.foundation.lazy.LazyListState,
+    drawerItems: List<DrawerItem>,
     interactingLetter: Char?,
     onLaunchApp: (AppInfo) -> Unit,
     onLongPressApp: (AppInfo) -> Unit,
@@ -695,51 +988,9 @@ private fun MainContentArea(
     onOpenWallpaperPicker: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        if (state.drawerOpen) {
-            AppDrawerList(
-                state = state,
-                appListState = appListState,
-                interactingLetter = interactingLetter,
-                onLaunchApp = onLaunchApp,
-                onLongPressApp = onLongPressApp,
-                onShowAppNotifications = onShowAppNotifications,
-                onCloseDrawer = onCloseDrawer,
-                onOpenWallpaperPicker = onOpenWallpaperPicker,
-                onOpenSettings = onOpenSettings
-            )
-        } else {
-            FavoritesList(
-                state = state,
-                onLaunchApp = onLaunchApp,
-                onLongPressApp = onLongPressApp,
-                onShowAppNotifications = onShowAppNotifications
-            )
-        }
-    }
-}
-
-@Composable
-private fun AppDrawerList(
-    state: LauncherUiState,
-    appListState: androidx.compose.foundation.lazy.LazyListState,
-    onLaunchApp: (AppInfo) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit,
-    onShowAppNotifications: (String) -> Unit,
-    onCloseDrawer: () -> Unit,
-    onOpenWallpaperPicker: () -> Unit,
-    onOpenSettings: () -> Unit,
-    interactingLetter: Char?
-) {
     val configuration = LocalConfiguration.current
     val viewportHeight = configuration.screenHeightDp.dp - 56.dp
-    
+
     LazyColumn(
         state = appListState,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -749,23 +1000,40 @@ private fun AppDrawerList(
             bottom = viewportHeight / 2
         )
     ) {
-        itemsIndexed(state.filteredApps, key = { _, app -> app.packageName }) { _, app ->
-            val isVisible = interactingLetter == null || app.name.startsWith(interactingLetter, ignoreCase = true)
-            val notifications = state.notificationsByPackage[app.packageName] ?: emptyList()
-            AppListItem(
-                app = app,
-                iconSize = state.appIconSizeDp,
-                onClick = {
-                    if (isVisible) {
-                        onLaunchApp(app)
-                        onCloseDrawer()
-                    }
-                },
-                onLongClick = { if (isVisible) onLongPressApp(app) },
-                notificationCount = if (state.swipeDownEnabled) notifications.size else 0,
-                onNotificationClick = { onShowAppNotifications(app.packageName) },
-                modifier = Modifier.graphicsLayer { alpha = if (isVisible) 1f else 0f }
-            )
+        itemsIndexed(
+            drawerItems,
+            key = { _, item ->
+                when (item) {
+                    is DrawerItem.Section -> "section_${item.letter}"
+                    is DrawerItem.App -> item.app.packageName
+                }
+            }
+        ) { _, item ->
+            when (item) {
+                is DrawerItem.Section -> SectionHeaderItem(
+                    letter = item.letter,
+                    isVisible = interactingLetter == null || interactingLetter == item.letter
+                )
+                is DrawerItem.App -> {
+                    val app = item.app
+                    val isVisible = interactingLetter == null || app.name.startsWith(interactingLetter, ignoreCase = true)
+                    val notifications = state.notificationSummary[app.packageName] ?: emptyList()
+                    AppListItem(
+                        app = app,
+                        iconSize = state.appIconSizeDp,
+                        onClick = {
+                            if (isVisible) {
+                                onLaunchApp(app)
+                                onCloseDrawer()
+                            }
+                        },
+                        onLongClick = { if (isVisible) onLongPressApp(app) },
+                        notificationCount = notifications.size,
+                        onNotificationClick = { onShowAppNotifications(app.packageName) },
+                        modifier = Modifier.graphicsLayer { alpha = if (isVisible) 1f else 0f }
+                    )
+                }
+            }
         }
         item {
             AnimatedVisibility(visible = interactingLetter == null) {
@@ -777,6 +1045,22 @@ private fun AppDrawerList(
             }
         }
     }
+}
+
+@Composable
+private fun SectionHeaderItem(
+    letter: Char,
+    isVisible: Boolean
+) {
+    Text(
+        text = letter.toString(),
+        style = MaterialTheme.typography.displaySmall,
+        fontWeight = FontWeight.Bold,
+        color = Color.White.copy(alpha = 0.18f),
+        modifier = Modifier
+            .padding(start = 4.dp, top = 24.dp, bottom = 2.dp)
+            .graphicsLayer { alpha = if (isVisible) 1f else 0f }
+    )
 }
 
 @Composable
@@ -809,28 +1093,37 @@ private fun FavoritesList(
     state: LauncherUiState,
     onLaunchApp: (AppInfo) -> Unit,
     onLongPressApp: (AppInfo) -> Unit,
-    onShowAppNotifications: (String) -> Unit
+    onShowAppNotifications: (String) -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onShowFolderActions: (String?) -> Unit
 ) {
-    if (state.pinnedApps.isNotEmpty()) {
+    if (state.pinnedApps.isNotEmpty() || state.folders.isNotEmpty()) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopStart
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 state.pinnedApps.forEach { app ->
-                    val notifications = state.notificationsByPackage[app.packageName] ?: emptyList()
+                    val notifications = state.notificationSummary[app.packageName] ?: emptyList()
                     FavoriteAppItem(
                         app = app,
                         iconSize = state.appIconSizeDp,
                         onClick = { onLaunchApp(app) },
                         onLongClick = { onLongPressApp(app) },
-                        notificationCount = if (state.swipeDownEnabled) notifications.size else 0,
+                        notificationCount = notifications.size,
                         onNotificationClick = { onShowAppNotifications(app.packageName) }
+                    )
+                }
+                state.folders.forEach { folder ->
+                    FolderItem(
+                        folder = folder,
+                        apps = state.allApps,
+                        iconSize = state.appIconSizeDp,
+                        onClick = { onOpenFolder(folder.id) },
+                        onLongClick = { onShowFolderActions(folder.id) }
                     )
                 }
             }
@@ -843,17 +1136,16 @@ private fun SwipeUpPanelOverlay(
     visible: Boolean,
     query: String,
     filteredApps: List<AppInfo>,
+    searchContacts: List<com.example.foz.model.ContactInfo>,
+    instantAnswer: com.example.foz.model.InstantAnswer?,
+    instantAnswerLoading: Boolean,
     onLaunchApp: (AppInfo) -> Unit,
     onLongPressApp: (AppInfo) -> Unit,
+    onOpenContact: (com.example.foz.model.ContactInfo) -> Unit,
+    onSearchWeb: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     appIconSize: Int,
-    widgetViews: List<Pair<Int, AppWidgetHostView>>,
-    widgetHeights: Map<Int, Int>,
     onSearchChange: (String) -> Unit,
-    onAddWidget: () -> Unit,
-    onRemoveWidget: (Int) -> Unit,
-    onMoveWidget: (Int, Int) -> Unit,
-    onResizeWidget: (Int, Int) -> Unit,
-    onConfigureWidget: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     AnimatedVisibility(
@@ -861,26 +1153,28 @@ private fun SwipeUpPanelOverlay(
         enter = slideInVertically(animationSpec = tween(260)) { it },
         exit = slideOutVertically(animationSpec = tween(260)) { it }
     ) {
-        Surface(
-            tonalElevation = 6.dp,
-            modifier = Modifier.fillMaxSize()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
         ) {
-            SwipeUpPanel(
-                query = query,
-                onQueryChange = onSearchChange,
-                filteredApps = filteredApps,
-                onLaunchApp = onLaunchApp,
-                onLongPressApp = onLongPressApp,
-                appIconSize = appIconSize,
-                widgetViews = widgetViews,
-                widgetHeights = widgetHeights,
-                onAddWidget = onAddWidget,
-                onRemoveWidget = onRemoveWidget,
-                onMoveWidget = onMoveWidget,
-                onResizeWidget = onResizeWidget,
-                onConfigureWidget = onConfigureWidget,
-                onClose = onClose
-            )
+            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                SwipeUpPanel(
+                    query = query,
+                    onQueryChange = onSearchChange,
+                    filteredApps = filteredApps,
+                    searchContacts = searchContacts,
+                    instantAnswer = instantAnswer,
+                    instantAnswerLoading = instantAnswerLoading,
+                    onLaunchApp = onLaunchApp,
+                    onLongPressApp = onLongPressApp,
+                    onOpenContact = onOpenContact,
+                    onSearchWeb = onSearchWeb,
+                    onOpenAnswerUrl = onOpenUrl,
+                    appIconSize = appIconSize,
+                    onClose = onClose
+                )
+            }
         }
     }
 }
@@ -934,14 +1228,13 @@ fun HomeScreenPreview() {
             onHideApp = { _, _ -> /* TODO */ },
             onSetCustomIcon = { _, _ -> /* TODO */ },
             onSetAppToSelectIcon = { /* TODO */ },
-            onAddWidget = { /* TODO */ },
             onRemoveWidget = { /* TODO */ },
             onMoveWidget = { _, _ -> /* TODO */ },
             onResizeWidget = { _, _ -> /* TODO */ },
+            onSetWidgetDragResize = { _, _ -> /* TODO */ },
             onConfigureWidget = { _ -> /* TODO */ },
             onOpenWallpaperPicker = { /* TODO */ },
             onRequestLauncherRole = { /* TODO */ },
-            onOpenLauncherSettings = { /* TODO */ },
             onDismissLauncherOnboarding = { /* TODO */ },
             onToggleOnboardingFavorite = { /* TODO */ },
             onCompleteInitialOnboarding = { /* TODO */ },
@@ -954,8 +1247,13 @@ fun HomeScreenPreview() {
             onShowAppNotifications = { /* TODO */ },
             onDismissNotification = { /* TODO */ },
             onDismissAllNotifications = { /* TODO */ },
-            onTriggerNotificationAction = { /* TODO */ },
+            onTriggerNotificationAction = { _, _ -> /* TODO */ },
             onTriggerNotificationContent = { /* TODO */ },
+            onMuteApp = { _, _ -> /* TODO */ },
+            onOpenContact = { /* TODO */ },
+            onSearchWeb = { /* TODO */ },
+            onOpenUrl = { /* TODO */ },
+            onDismissBreakReminder = { /* TODO */ },
             onClearError = { /* TODO */ },
             onOpenNotificationSettings = { /* TODO */ }
         )
@@ -967,12 +1265,25 @@ fun AppNotificationsDialog(
     appName: String,
     packageName: String,
     notifications: List<com.example.foz.model.NotificationModel>,
+    quickRepliesEnabled: Boolean,
     onDismiss: () -> Unit,
     onDismissNotification: (String) -> Unit,
     onDismissAll: () -> Unit,
-    onTriggerAction: (com.example.foz.model.NotificationActionModel) -> Unit,
+    onTriggerAction: (com.example.foz.model.NotificationActionModel, String?) -> Unit,
     onTriggerContent: (com.example.foz.model.NotificationModel) -> Unit
 ) {
+    var replyingAction by remember { mutableStateOf<com.example.foz.model.NotificationActionModel?>(null) }
+    var replyText by remember { mutableStateOf("") }
+
+    val sendReply: () -> Unit = {
+        val action = replyingAction
+        if (action != null && replyText.isNotBlank()) {
+            onTriggerAction(action, replyText)
+            replyingAction = null
+            replyText = ""
+        }
+    }
+
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
@@ -1000,14 +1311,26 @@ fun AppNotificationsDialog(
                     }
                 }
 
-                androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(
-                        items = notifications,
-                        key = { it.key }
-                    ) { notification ->
+                if (notifications.isEmpty()) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No notifications",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = notifications,
+                            key = { it.key }
+                        ) { notification ->
                         Surface(
                             tonalElevation = 1.dp,
                             shape = MaterialTheme.shapes.medium,
@@ -1061,16 +1384,24 @@ fun AppNotificationsDialog(
                                         )
                                     }
                                 }
-                                
-                                if (notification.actions.isNotEmpty()) {
+
+                                val visibleActions = if (quickRepliesEnabled) notification.actions else notification.actions.filter { !it.hasRemoteInput }
+                                if (visibleActions.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        notification.actions.forEach { action ->
+                                        visibleActions.forEach { action ->
                                             androidx.compose.material3.TextButton(
-                                                onClick = { onTriggerAction(action) },
+                                                onClick = {
+                                                    if (action.hasRemoteInput) {
+                                                        replyingAction = action
+                                                        replyText = ""
+                                                    } else {
+                                                        onTriggerAction(action, null)
+                                                    }
+                                                },
                                                 modifier = Modifier.height(32.dp),
                                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                             ) {
@@ -1082,6 +1413,43 @@ fun AppNotificationsDialog(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                }
+
+                AnimatedVisibility(visible = replyingAction != null) {
+                    Column {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            placeholder = {
+                                Text(
+                                    text = replyingAction?.remoteInputLabel?.toString()
+                                        ?: stringResource(R.string.notification_reply_hint),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                replyingAction = null
+                                replyText = ""
+                            }) {
+                                Text(stringResource(R.string.dialog_cancel))
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = sendReply,
+                                enabled = replyText.isNotBlank()
+                            ) {
+                                Text(stringResource(R.string.notification_reply_send))
                             }
                         }
                     }

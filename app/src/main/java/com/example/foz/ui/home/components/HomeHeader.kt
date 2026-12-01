@@ -41,15 +41,18 @@ fun HomeHeader(
     onCloseDrawer: () -> Unit,
     onShowAppNotifications: (String) -> Unit = {},
     onShowWeatherForecast: () -> Unit = {},
+    onShowAgenda: () -> Unit = {},
+    drawerItems: List<DrawerItem> = emptyList()
 ) {
-    Box(modifier = modifier.height(228.dp)) {
+    Box(modifier = modifier.height(212.dp)) {
         if (!state.drawerOpen) {
-            DefaultHeader(state, timeFormatter, dateFormatter, onShowWeatherForecast)
+            DefaultHeader(state, timeFormatter, dateFormatter, onShowWeatherForecast, onShowAgenda)
         } else {
             DrawerHeader(
-                state = state, 
-                appListState = appListState, 
-                onLaunchApp = onLaunchApp, 
+                state = state,
+                appListState = appListState,
+                drawerItems = drawerItems,
+                onLaunchApp = onLaunchApp,
                 onCloseDrawer = onCloseDrawer,
                 onShowAppNotifications = onShowAppNotifications
             )
@@ -62,43 +65,54 @@ private fun DefaultHeader(
     state: LauncherUiState,
     timeFormatter: DateTimeFormatter,
     dateFormatter: DateTimeFormatter,
-    onShowWeatherForecast: () -> Unit
+    onShowWeatherForecast: () -> Unit,
+    onShowAgenda: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Bottom) {
+    Column(modifier = Modifier.fillMaxSize().padding(vertical = 20.dp), verticalArrangement = Arrangement.Bottom) {
         TextWithOutline(
             text = state.now.format(timeFormatter),
             style = MaterialTheme.typography.displayLarge,
             mainColor = MaterialTheme.colorScheme.onBackground
         )
-        state.weather?.let { weather ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { onShowWeatherForecast() }
-            ) {
-                TextWithOutline(
-                    text = state.now.format(dateFormatter),
-                    style = MaterialTheme.typography.titleMedium,
-                    mainColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Image(
-                    painter = painterResource(id = getWeatherIcon(weather.condition)),
-                    contentDescription = weather.condition,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                TextWithOutline(
-                    text = "${weather.temperature.toInt()}°C",
-                    style = MaterialTheme.typography.titleMedium,
-                    mainColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextWithOutline(
-                text = weather.location,
+                text = state.now.format(dateFormatter),
                 style = MaterialTheme.typography.titleMedium,
                 mainColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
-                modifier = Modifier.clickable { onShowWeatherForecast() }
+                modifier = Modifier.clickable { onShowAgenda() }
             )
+            if (state.weatherEnabled) {
+                state.weather?.let { weather ->
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { onShowWeatherForecast() }
+                    ) {
+                        Image(
+                            painter = painterResource(id = getWeatherIcon(weather.condition)),
+                            contentDescription = weather.condition,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val unit = if (state.weatherImperial) "°F" else "°C"
+                        TextWithOutline(
+                            text = "${weather.temperature.toInt()}$unit",
+                            style = MaterialTheme.typography.titleMedium,
+                            mainColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
+                        )
+                    }
+                }
+            }
+        }
+        if (state.weatherEnabled) {
+            state.weather?.let { weather ->
+                TextWithOutline(
+                    text = weather.location,
+                    style = MaterialTheme.typography.titleMedium,
+                    mainColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                    modifier = Modifier.clickable { onShowWeatherForecast() }
+                )
+            }
         }
     }
 }
@@ -121,21 +135,16 @@ private fun getWeatherIcon(condition: String): Int {
 private fun DrawerHeader(
     state: LauncherUiState,
     appListState: LazyListState,
+    drawerItems: List<DrawerItem>,
     onLaunchApp: (AppInfo) -> Unit,
     onCloseDrawer: () -> Unit,
     onShowAppNotifications: (String) -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
-        val currentLetter by remember(state.filteredApps) {
+        val currentLetter by remember(state.filteredApps, drawerItems) {
             derivedStateOf {
-                val firstChar = state.filteredApps.getOrNull(appListState.firstVisibleItemIndex)
-                    ?.name?.trim()?.firstOrNull()
-                if (firstChar == null) null
-                else {
-                    java.text.Normalizer.normalize(firstChar.toString(), java.text.Normalizer.Form.NFD)
-                        .replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
-                        .firstOrNull()?.uppercaseChar() ?: firstChar.uppercaseChar()
-                }
+                val flatIndex = flatAppIndex(drawerItems, appListState.firstVisibleItemIndex)
+                state.filteredApps.getOrNull(flatIndex)?.let { sectionLetterFor(it) }
             }
         }
 
@@ -168,7 +177,7 @@ private fun DrawerHeader(
                             onCloseDrawer()
                         },
                         onLongClick = { },
-                        notificationCount = if (state.swipeDownEnabled) notifications.size else 0,
+                        notificationCount = notifications.size,
                         onNotificationClick = { onShowAppNotifications(app.packageName) }
                     )
                 }

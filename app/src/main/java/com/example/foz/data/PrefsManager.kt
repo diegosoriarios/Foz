@@ -3,7 +3,6 @@ package com.example.foz.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -20,17 +19,27 @@ class PrefsManager(private val context: Context) {
     private val legacyPinnedAppsKey = stringSetPreferencesKey("pinned_apps")
     private val widgetIdsKey = stringPreferencesKey("widget_ids_ordered")
     private val legacyWidgetIdsKey = stringSetPreferencesKey("widget_ids")
+    private val widgetPanelHeightKey = intPreferencesKey("widget_panel_height")
     private val widgetHeightsKey = stringPreferencesKey("widget_heights")
+    private val widgetDragResizeKey = stringPreferencesKey("widget_drag_resize")
     private val launcherOnboardingDismissedKey = booleanPreferencesKey("launcher_onboarding_dismissed")
     private val initialOnboardingCompletedKey = booleanPreferencesKey("initial_onboarding_completed")
     private val clockUse24hKey = booleanPreferencesKey("clock_use_24h")
     private val appIconSizeDpKey = intPreferencesKey("app_icon_size_dp")
-    private val drawerPaddingPercentKey = floatPreferencesKey("drawer_padding_percent")
     private val swipeUpEnabledKey = booleanPreferencesKey("swipe_up_enabled")
     private val swipeDownEnabledKey = booleanPreferencesKey("swipe_down_enabled")
     private val themeModeKey = stringPreferencesKey("theme_mode")
-    private val showNotificationsKey = booleanPreferencesKey("show_notifications")
+    private val quickRepliesEnabledKey = booleanPreferencesKey("quick_replies_enabled")
+    private val notificationSummaryEnabledKey = booleanPreferencesKey("notification_summary_enabled")
+    private val mutedAppsKey = stringSetPreferencesKey("muted_apps")
+    private val searchContactsEnabledKey = booleanPreferencesKey("search_contacts_enabled")
+    private val webAnswersEnabledKey = booleanPreferencesKey("web_answers_enabled")
     private val usageLimitsEnabledKey = booleanPreferencesKey("usage_limits_enabled")
+    private val usageLimitHoursKey = intPreferencesKey("usage_limit_hours")
+    private val suggestAppsEnabledKey = booleanPreferencesKey("suggest_apps_enabled")
+    private val sortByUsageEnabledKey = booleanPreferencesKey("sort_by_usage_enabled")
+    private val calendarPreviewEnabledKey = booleanPreferencesKey("calendar_preview_enabled")
+    private val foldersKey = stringPreferencesKey("folders")
     private val hapticsEnabledKey = booleanPreferencesKey("haptics_enabled")
     private val adBlockEnabledKey = booleanPreferencesKey("ad_block_enabled")
     private val monochromeModeKey = booleanPreferencesKey("monochrome_mode")
@@ -58,6 +67,14 @@ class PrefsManager(private val context: Context) {
     private val assistantLoadCrashStreakKey = intPreferencesKey("assistant_load_crash_streak")
     private val assistantBusyStartTimestampKey = longPreferencesKey("assistant_busy_start_timestamp")
     private val assistantErrorLogKey = stringPreferencesKey("assistant_error_log")
+    private val weatherEnabledKey = booleanPreferencesKey("weather_enabled")
+    private val weatherImperialKey = booleanPreferencesKey("weather_imperial")
+    private val mediaCardEnabledKey = booleanPreferencesKey("media_card_enabled")
+    private val calendarPreviewCountKey = intPreferencesKey("calendar_preview_count")
+    private val calendarAgendaDaysKey = intPreferencesKey("calendar_agenda_days")
+    private val appsCacheKey = stringPreferencesKey("apps_cache")
+    private val lastVersionCodeKey = intPreferencesKey("last_version_code")
+    private val lastApkMtimeKey = longPreferencesKey("last_apk_mtime")
 
     val pinnedApps: Flow<List<String>> = context.dataStore.data.map { prefs ->
         val orderedStr = prefs[pinnedAppsKey]
@@ -80,6 +97,10 @@ class PrefsManager(private val context: Context) {
         }
     }
 
+    val widgetPanelHeight: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[widgetPanelHeightKey] ?: 180
+    }
+
     val widgetHeights: Flow<Map<Int, Int>> = context.dataStore.data.map { prefs ->
         val heightsStr = prefs[widgetHeightsKey] ?: ""
         if (heightsStr.isEmpty()) emptyMap() else {
@@ -89,6 +110,20 @@ class PrefsManager(private val context: Context) {
                     val id = parts[0].toIntOrNull()
                     val h = parts[1].toIntOrNull()
                     if (id != null && h != null) id to h else null
+                } else null
+            }.toMap()
+        }
+    }
+
+    val widgetDragResize: Flow<Map<Int, Boolean>> = context.dataStore.data.map { prefs ->
+        val valuesStr = prefs[widgetDragResizeKey] ?: ""
+        if (valuesStr.isEmpty()) emptyMap() else {
+            valuesStr.split(",").mapNotNull { pair ->
+                val parts = pair.split(":")
+                if (parts.size == 2) {
+                    val id = parts[0].toIntOrNull()
+                    val enabled = parts[1].toIntOrNull()
+                    if (id != null && enabled != null) id to (enabled != 0) else null
                 } else null
             }.toMap()
         }
@@ -107,11 +142,7 @@ class PrefsManager(private val context: Context) {
     }
 
     val appIconSizeDp: Flow<Int> = context.dataStore.data.map { prefs ->
-        prefs[appIconSizeDpKey] ?: 36
-    }
-
-    val drawerPaddingPercent: Flow<Float> = context.dataStore.data.map { prefs ->
-        prefs[drawerPaddingPercentKey] ?: 0.5f
+        prefs[appIconSizeDpKey] ?: 32
     }
 
     val swipeUpEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -126,12 +157,48 @@ class PrefsManager(private val context: Context) {
         prefs[themeModeKey] ?: "system"
     }
 
-    val showNotifications: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[showNotificationsKey] ?: true
+    val quickRepliesEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[quickRepliesEnabledKey] ?: true
+    }
+
+    val notificationSummaryEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[notificationSummaryEnabledKey] ?: true
+    }
+
+    val mutedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[mutedAppsKey] ?: emptySet()
+    }
+
+    val searchContactsEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[searchContactsEnabledKey] ?: false
+    }
+
+    val webAnswersEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[webAnswersEnabledKey] ?: true
     }
 
     val usageLimitsEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[usageLimitsEnabledKey] ?: false
+    }
+
+    val usageLimitHours: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[usageLimitHoursKey] ?: 4
+    }
+
+    val suggestAppsEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[suggestAppsEnabledKey] ?: true
+    }
+
+    val sortByUsageEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[sortByUsageEnabledKey] ?: false
+    }
+
+    val calendarPreviewEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[calendarPreviewEnabledKey] ?: true
+    }
+
+    val folders: Flow<List<com.example.foz.model.FolderInfo>> = context.dataStore.data.map { prefs ->
+        decodeFolders(prefs[foldersKey])
     }
 
     val monochromeMode: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -304,6 +371,38 @@ class PrefsManager(private val context: Context) {
         }
     }
 
+    val weatherEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[weatherEnabledKey] ?: true
+    }
+
+    val weatherImperial: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[weatherImperialKey] ?: false
+    }
+
+    val mediaCardEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[mediaCardEnabledKey] ?: true
+    }
+
+    val calendarPreviewCount: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[calendarPreviewCountKey] ?: 3
+    }
+
+    val calendarAgendaDays: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[calendarAgendaDaysKey] ?: 7
+    }
+
+    val appsCache: Flow<List<com.example.foz.model.AppInfo>> = context.dataStore.data.map { prefs ->
+        decodeAppsCache(prefs[appsCacheKey])
+    }
+
+    val lastVersionCode: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[lastVersionCodeKey] ?: -1
+    }
+
+    val lastApkMtime: Flow<Long> = context.dataStore.data.map { prefs ->
+        prefs[lastApkMtimeKey] ?: -1L
+    }
+
     suspend fun setAppPinned(packageName: String, pinned: Boolean) {
         context.dataStore.edit { prefs ->
             val orderedStr = prefs[pinnedAppsKey]
@@ -351,6 +450,12 @@ class PrefsManager(private val context: Context) {
         }
     }
 
+    suspend fun setWidgetPanelHeight(heightDp: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[widgetPanelHeightKey] = heightDp.coerceIn(100, 300)
+        }
+    }
+
     suspend fun setWidgetHeight(widgetId: Int, heightDp: Int) {
         context.dataStore.edit { prefs ->
             val heightsStr = prefs[widgetHeightsKey] ?: ""
@@ -364,8 +469,26 @@ class PrefsManager(private val context: Context) {
                     } else null
                 }.toMap().toMutableMap()
             }
-            heightsMap[widgetId] = heightDp
+            heightsMap[widgetId] = heightDp.coerceIn(100, 300)
             prefs[widgetHeightsKey] = heightsMap.map { "${it.key}:${it.value}" }.joinToString(",")
+        }
+    }
+
+    suspend fun setWidgetDragResize(widgetId: Int, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val valuesStr = prefs[widgetDragResizeKey] ?: ""
+            val valuesMap = if (valuesStr.isEmpty()) mutableMapOf() else {
+                valuesStr.split(",").mapNotNull { pair ->
+                    val parts = pair.split(":")
+                    if (parts.size == 2) {
+                        val id = parts[0].toIntOrNull()
+                        val value = parts[1].toIntOrNull()
+                        if (id != null && value != null) id to (value != 0) else null
+                    } else null
+                }.toMap().toMutableMap()
+            }
+            valuesMap[widgetId] = enabled
+            prefs[widgetDragResizeKey] = valuesMap.map { "${it.key}:${if (it.value) 1 else 0}" }.joinToString(",")
         }
     }
 
@@ -393,12 +516,6 @@ class PrefsManager(private val context: Context) {
         }
     }
 
-    suspend fun setDrawerPaddingPercent(percent: Float) {
-        context.dataStore.edit { prefs ->
-            prefs[drawerPaddingPercentKey] = percent.coerceIn(0f, 1f)
-        }
-    }
-
     suspend fun setSwipeUpEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[swipeUpEnabledKey] = enabled
@@ -421,15 +538,135 @@ class PrefsManager(private val context: Context) {
         }
     }
 
-    suspend fun setShowNotifications(show: Boolean) {
+    suspend fun setQuickRepliesEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[showNotificationsKey] = show
+            prefs[quickRepliesEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setNotificationSummaryEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[notificationSummaryEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setAppMuted(packageName: String, muted: Boolean) {
+        context.dataStore.edit { prefs ->
+            val currentSet = (prefs[mutedAppsKey] ?: emptySet()).toMutableSet()
+            if (muted) {
+                currentSet.add(packageName)
+            } else {
+                currentSet.remove(packageName)
+            }
+            prefs[mutedAppsKey] = currentSet
+        }
+    }
+
+    suspend fun setSearchContactsEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[searchContactsEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setWebAnswersEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[webAnswersEnabledKey] = enabled
         }
     }
 
     suspend fun setUsageLimitsEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[usageLimitsEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setUsageLimitHours(hours: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[usageLimitHoursKey] = hours.coerceIn(1, 12)
+        }
+    }
+
+    suspend fun setSuggestAppsEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[suggestAppsEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setSortByUsageEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[sortByUsageEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setCalendarPreviewEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[calendarPreviewEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setFolders(folders: List<com.example.foz.model.FolderInfo>) {
+        context.dataStore.edit { prefs ->
+            prefs[foldersKey] = encodeFolders(folders)
+        }
+    }
+
+    private fun decodeFolders(raw: String?): List<com.example.foz.model.FolderInfo> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split("\n").mapNotNull { line ->
+            val parts = line.split("|", limit = 3)
+            if (parts.size < 3) return@mapNotNull null
+            val packages = if (parts[1].isEmpty()) emptyList() else parts[1].split(",")
+            com.example.foz.model.FolderInfo(
+                id = parts[0],
+                name = parts[2],
+                packageNames = packages.filter { it.isNotBlank() }
+            )
+        }
+    }
+
+    private fun encodeFolders(folders: List<com.example.foz.model.FolderInfo>): String {
+        return folders.joinToString("\n") { folder ->
+            "${folder.id}|${folder.packageNames.joinToString(",")}|${folder.name}"
+        }
+    }
+
+    suspend fun saveAppsCache(apps: List<com.example.foz.model.AppInfo>) {
+        context.dataStore.edit { prefs ->
+            prefs[appsCacheKey] = encodeAppsCache(apps)
+        }
+    }
+
+    suspend fun setLastVersionCode(code: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[lastVersionCodeKey] = code
+        }
+    }
+
+    suspend fun setLastApkMtime(mtime: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[lastApkMtimeKey] = mtime
+        }
+    }
+
+    private fun decodeAppsCache(raw: String?): List<com.example.foz.model.AppInfo> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split("\n").mapNotNull { line ->
+            val parts = line.split(UNIT_SEPARATOR)
+            if (parts.size < 3) return@mapNotNull null
+            com.example.foz.model.AppInfo(
+                name = parts[0],
+                packageName = parts[1],
+                className = parts[2],
+                icon = null,
+                lastUpdateTime = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+            )
+        }
+    }
+
+    private fun encodeAppsCache(apps: List<com.example.foz.model.AppInfo>): String {
+        return apps.joinToString("\n") { app ->
+            listOf(app.name, app.packageName, app.className, app.lastUpdateTime.toString())
+                .joinToString(UNIT_SEPARATOR) { it.replace("\n", " ").replace(UNIT_SEPARATOR, " ") }
         }
     }
 
@@ -612,4 +849,36 @@ class PrefsManager(private val context: Context) {
             prefs[assistantMemoryEnabledKey] = enabled
         }
     }
+
+    suspend fun setWeatherEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[weatherEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setWeatherImperial(imperial: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[weatherImperialKey] = imperial
+        }
+    }
+
+    suspend fun setMediaCardEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[mediaCardEnabledKey] = enabled
+        }
+    }
+
+    suspend fun setCalendarPreviewCount(count: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[calendarPreviewCountKey] = count.coerceIn(1, 5)
+        }
+    }
+
+    suspend fun setCalendarAgendaDays(days: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[calendarAgendaDaysKey] = days.coerceIn(1, 14)
+        }
+    }
 }
+
+private const val UNIT_SEPARATOR = "\u001F"

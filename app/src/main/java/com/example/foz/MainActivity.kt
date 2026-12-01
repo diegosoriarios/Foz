@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import com.example.foz.model.AppInfo
 import com.example.foz.model.AppShortcut
 import com.example.foz.receiver.PackageChangeReceiver
@@ -32,10 +33,18 @@ import com.example.foz.ui.home.components.WidgetPickerDialog
 import com.example.foz.ui.home.HomeScreen
 import com.example.foz.ui.settings.SettingsActivity
 import com.example.foz.ui.theme.FozTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: LauncherViewModel by viewModels()
     private lateinit var packageChangeReceiver: PackageChangeReceiver
+    private val packageReplacedReceiver = PackageChangeReceiver {
+        // The process survives some update flows (e.g. Apply Changes); reload the app
+        // list as soon as the system finishes replacing the package, and re-create the
+        // widget host views so they pick up providers' fresh RemoteViews.
+        viewModel.refreshApps()
+        viewModel.onOwnPackageReplaced()
+    }
     private val wallpaperChangedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_WALLPAPER_CHANGED) {
@@ -95,20 +104,44 @@ class MainActivity : ComponentActivity() {
         viewModel.onAssistantPermissionResult(permissions.values.all { it })
     }
 
+    private val calendarPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onCalendarPermissionResult(granted)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.example.foz.manager.CrashGuard.install(this)
         enableEdgeToEdge()
+        applyTransparentNavigationBar()
         packageChangeReceiver = PackageChangeReceiver {
             viewModel.refreshApps()
         }
 
-        requestPermissionLauncher.launch(
-            arrayOf(
-                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                android.Manifest.permission.ACCESS_COARSE_LOCATION
+        lifecycleScope.launch {
+            if (viewModel.isWeatherEnabled()) {
+                requestPermissionLauncher.launch(
+                    arrayOf(
+                        android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(
+                packageReplacedReceiver,
+                IntentFilter(Intent.ACTION_MY_PACKAGE_REPLACED),
+                RECEIVER_NOT_EXPORTED
             )
-        )
+        } else {
+            registerReceiver(
+                packageReplacedReceiver,
+                IntentFilter(Intent.ACTION_MY_PACKAGE_REPLACED)
+            )
+        }
 
         setContent {
             val state by viewModel.uiState.collectAsState()
@@ -200,7 +233,24 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshLauncherRoleStatus()
+        viewModel.refreshAppsIfStale()
+        viewModel.refreshUsageStats()
+        viewModel.refreshCalendarEvents()
         viewModel.resetNavigationIfBlocked()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Transitions involving other apps' windows (e.g. widget tap actions) can
+        // leave a contrast scrim over the transparent navigation bar on some OEMs
+        if (hasFocus) applyTransparentNavigationBar()
+    }
+
+    private fun applyTransparentNavigationBar() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -217,6 +267,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(packageReplacedReceiver)
         super.onDestroy()
     }
 
@@ -250,7 +301,10 @@ class MainActivity : ComponentActivity() {
     private fun LauncherRoot(viewModel: LauncherViewModel, state: LauncherUiState) {
         val assistantMessages by viewModel.assistantMessages.collectAsState()
 
-        val widgetViews by androidx.compose.runtime.remember(state.widgetIds, state.wallpaperChangeToken) {
+        val widgetViews by androidx.compose.runtime.remember(
+            state.widgetIds,
+            state.widgetRecreateToken
+        ) {
             androidx.compose.runtime.mutableStateOf(viewModel.widgetHostViews())
         }
 
@@ -295,14 +349,13 @@ class MainActivity : ComponentActivity() {
             onHideApp = { app, hide -> viewModel.hideApp(app.packageName, hide) },
             onSetCustomIcon = { app, iconName -> viewModel.setCustomIcon(app.packageName, iconName) },
             onSetAppToSelectIcon = { app -> viewModel.setAppToSelectIcon(app) },
-            onAddWidget = { viewModel.openWidgetPicker() },
             onRemoveWidget = { widgetId -> viewModel.removeWidgetId(widgetId) },
             onMoveWidget = { widgetId, direction -> viewModel.moveWidget(widgetId, direction) },
             onResizeWidget = { widgetId, height -> viewModel.resizeWidget(widgetId, height) },
+            onSetWidgetDragResize = { widgetId, enabled -> viewModel.setWidgetDragResize(widgetId, enabled) },
             onConfigureWidget = { widgetId -> startConfigureWidget(widgetId) },
             onOpenWallpaperPicker = { openWallpaperPicker() },
             onRequestLauncherRole = { requestLauncherRole() },
-            onOpenLauncherSettings = { openDefaultLauncherSettings() },
             onDismissLauncherOnboarding = { viewModel.dismissLauncherOnboarding() },
             onToggleOnboardingFavorite = { app -> viewModel.toggleOnboardingFavorite(app.packageName) },
             onCompleteInitialOnboarding = { viewModel.completeInitialOnboarding() },
@@ -315,11 +368,18 @@ class MainActivity : ComponentActivity() {
             onShowAppNotifications = { pkg -> viewModel.showAppNotifications(pkg) },
             onDismissNotification = { key -> viewModel.dismissNotification(key) },
             onDismissAllNotifications = { pkg -> viewModel.dismissAllNotifications(pkg) },
-            onTriggerNotificationAction = { action -> viewModel.triggerNotificationAction(action) },
+            onTriggerNotificationAction = { action, replyText ->
+                viewModel.triggerNotificationAction(action, replyText)
+            },
             onTriggerNotificationContent = { notification -> 
                 viewModel.triggerNotificationContent(notification)
                 viewModel.showAppNotifications(null) // Close dialog on click
             },
+            onMuteApp = { app, muted -> viewModel.muteApp(app.packageName, muted) },
+            onOpenContact = { contact -> viewModel.openContact(contact) },
+            onSearchWeb = { query -> viewModel.searchWeb(query) },
+            onOpenUrl = { url -> viewModel.openUrl(url) },
+            onDismissBreakReminder = { viewModel.dismissBreakReminder() },
             onClearError = { viewModel.clearError() },
             onOpenNotificationSettings = { viewModel.openNotificationListenerSettings() },
             onShowWeatherForecast = { viewModel.showWeatherForecast() },
@@ -332,7 +392,22 @@ class MainActivity : ComponentActivity() {
             onAssistantStartVoice = { viewModel.startAssistantListening() },
             onAssistantStopVoice = { viewModel.stopAssistantListening() },
             onAssistantStopGeneration = { viewModel.stopAssistantGeneration() },
-            onAssistantConfirm = { accepted -> viewModel.confirmAssistantAction(accepted) }
+            onAssistantConfirm = { accepted -> viewModel.confirmAssistantAction(accepted) },
+            onShowAgenda = { viewModel.showAgenda() },
+            onDismissAgenda = { viewModel.dismissAgenda() },
+            onRequestCalendarPermission = {
+                calendarPermissionLauncher.launch(android.Manifest.permission.READ_CALENDAR)
+            },
+            onOpenFolder = { folderId -> viewModel.openFolder(folderId) },
+            onDismissFolder = { viewModel.dismissFolder() },
+            onShowFolderActions = { folderId -> viewModel.showFolderActions(folderId) },
+            onRenameFolder = { folderId, name -> viewModel.renameFolder(folderId, name) },
+            onDeleteFolder = { folderId -> viewModel.deleteFolder(folderId) },
+            onMoveFolder = { folderId, direction -> viewModel.moveFolder(folderId, direction) },
+            onAddAppToFolder = { app, folderId -> viewModel.addAppToFolder(app, folderId) },
+            onRemoveAppFromFolder = { app, folderId -> viewModel.removeAppFromFolder(app, folderId) },
+            onCreateFolder = { name, app -> viewModel.createFolder(name, app) },
+            onShowFolderPicker = { app -> viewModel.showFolderPicker(app) }
         )
 
         if (state.showWidgetPicker) {

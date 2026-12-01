@@ -166,12 +166,12 @@ class ToolRegistry(
                 .put(
                     "start",
                     if (event.allDay) {
-                        "all day " + java.time.Instant.ofEpochMilli(event.startMillis)
+                        "all day " + java.time.Instant.ofEpochMilli(event.begin)
                             .atZone(zone).toLocalDate().format(
                                 DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
                             )
                     } else {
-                        java.time.Instant.ofEpochMilli(event.startMillis).atZone(zone)
+                        java.time.Instant.ofEpochMilli(event.begin).atZone(zone)
                             .toLocalDateTime().format(fmt)
                     }
                 )
