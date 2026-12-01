@@ -393,6 +393,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         ensureAssistantModelLoaded(auto = false)
     }
 
+    /** Runs a one-line model self-test and reports the result. */
+    fun testAssistantModel(onResult: (String) -> Unit) {
+        assistantManager.runSelfTest(onResult)
+    }
+
     fun onMicTapped() {
         val state = _uiState.value
         if (!state.assistantEnabled) {

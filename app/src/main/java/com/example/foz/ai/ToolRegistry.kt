@@ -87,6 +87,30 @@ class ToolRegistry(
             appendLine("- Dates must use format YYYY-MM-DD and times HH:mm (24h). Today is given in the date above.")
         }
 
+    /** Deduplicated tool names for the requested groups. */
+    fun toolNamesForGroups(groups: Set<ToolGroup>): Set<String> =
+        groups.flatMap { GROUP_TOOLS[it].orEmpty() }.toSet()
+
+    /**
+     * Compact tool list for the prompt. Compact mode drops prose descriptions
+     * so the whole section fits a 1280-token Qwen context.
+     */
+    fun promptSection(toolNames: Collection<String>, compact: Boolean = true): String = buildString {
+        appendLine(
+            "Tools: reply with ONLY {\"tool\":\"name\",\"arguments\":{...}} when an " +
+                "action is needed; otherwise answer normally without JSON."
+        )
+        toolNames.forEach { name ->
+            val spec = TOOLS[name] ?: return@forEach
+            if (compact) {
+                appendLine("- $name ${spec.second}")
+            } else {
+                appendLine("- $name: ${spec.first} arguments: ${spec.second}")
+            }
+        }
+        appendLine("Dates: YYYY-MM-DD, times HH:mm (24h). Today is in the date above.")
+    }
+
     /** Extracts a tool call from model output; null means "plain answer". */
     fun parseToolCall(output: String): ToolCall? = parseToolCallStatic(output)
 
@@ -811,6 +835,30 @@ class ToolRegistry(
     companion object {
         private const val TAG = "ToolRegistry"
         private const val MAX_LIST_RESULTS = 10
+
+        /** Tools offered per coarse capability group. */
+        private val GROUP_TOOLS: Map<ToolGroup, Set<String>> = mapOf(
+            ToolGroup.CORE to setOf(
+                "get_weather", "get_events", "battery", "open_app",
+                "web_search", "open_url", "recall_memory"
+            ),
+            ToolGroup.CALENDAR to setOf("get_events", "create_event"),
+            ToolGroup.NOTES to setOf("add_note", "list_notes", "search_notes", "delete_note"),
+            ToolGroup.REMINDERS to setOf("set_reminder", "get_reminders", "delete_reminder"),
+            ToolGroup.ALARMS to setOf("set_alarm", "set_timer", "show_alarms", "dismiss_alarm"),
+            ToolGroup.LAUNCHER to setOf(
+                "set_theme", "set_ad_block", "pin_app", "hide_app", "rename_app"
+            ),
+            ToolGroup.MEDIA to setOf("media_control", "notifications"),
+            ToolGroup.APPS to setOf(
+                "open_app", "send_message", "call", "search_contacts",
+                "navigate_to", "youtube_search", "open_url", "web_search"
+            ),
+            ToolGroup.SCREEN to setOf(
+                "open_app", "read_screen", "tap_element", "screen_tap",
+                "screen_type", "screen_scroll", "screen_back", "screen_home"
+            )
+        )
 
         /** Extracts a tool call from model output; null means "plain answer". */
         fun parseToolCallStatic(output: String): ToolCall? {

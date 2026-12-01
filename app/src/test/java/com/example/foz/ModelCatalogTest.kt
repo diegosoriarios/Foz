@@ -65,6 +65,35 @@ class ModelCatalogTest {
     }
 
     @Test
+    fun `forFile infers unknown qwen task and litertlm files`() {
+        val qwen2 = ModelCatalog.forFile("Qwen2-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task")
+        assertEquals(ModelCatalog.QWEN_15B, qwen2)
+        assertEquals(com.example.foz.model.ModelFamily.QWEN_CHATML, qwen2.family)
+
+        val customTask = ModelCatalog.forFile("my-custom-model.task")
+        assertEquals(com.example.foz.model.ModelRuntime.MEDIAPIPE_TASK, customTask.runtime)
+        assertEquals(com.example.foz.model.ModelFamily.GEMMA, customTask.family)
+        assertEquals(1280, customTask.maxTokens)
+
+        val customLm = ModelCatalog.forFile("my-custom.litertlm")
+        assertEquals(com.example.foz.model.ModelRuntime.LITERT_LM, customLm.runtime)
+        assertEquals(com.example.foz.model.ModelFamily.NATIVE, customLm.family)
+    }
+
+    @Test
+    fun `qwen specs use the ChatML family`() {
+        assertEquals(
+            com.example.foz.model.ModelFamily.QWEN_CHATML,
+            ModelCatalog.QWEN_15B.family
+        )
+        assertEquals(
+            com.example.foz.model.ModelFamily.QWEN_CHATML,
+            ModelCatalog.QWEN_05B.family
+        )
+        assertEquals(com.example.foz.model.ModelFamily.GEMMA, ModelCatalog.GEMMA_1B.family)
+    }
+
+    @Test
     fun `ram warning only for under-provisioned devices`() {
         assertNull(
             ModelCatalog.ramWarning(ModelCatalog.GEMMA_1B, 8L * GB)

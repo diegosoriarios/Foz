@@ -66,6 +66,7 @@ fun AssistantSettingsScreen(
     onOpenAccessibilitySettings: () -> Unit = {},
     onAssistantKeepLoadedChanged: (Boolean) -> Unit = {},
     onAssistantMemoryChanged: (Boolean) -> Unit = {},
+    onTestModel: () -> Unit = {},
     onAssistantRetryLoad: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onLoadMemoryFacts: () -> Map<String, List<MemoryFact>> = { emptyMap() },
@@ -117,6 +118,10 @@ fun AssistantSettingsScreen(
         SettingsItem.Action(
             title = stringResource(R.string.settings_assistant_memory_viewer),
             onClick = { showMemoryViewer = true }
+        ).takeIf { state.assistantEnabled },
+        SettingsItem.Action(
+            title = stringResource(R.string.settings_assistant_test_model),
+            onClick = onTestModel
         ).takeIf { state.assistantEnabled },
         SettingsItem.Action(
             title = stringResource(R.string.settings_permission_microphone),

@@ -156,6 +156,15 @@ class AssistantSettingsActivity : AppCompatActivity() {
                         },
                         onAssistantKeepLoadedChanged = { viewModel.setAssistantKeepLoaded(it) },
                         onAssistantMemoryChanged = { viewModel.setAssistantMemory(it) },
+                        onTestModel = {
+                            viewModel.testAssistantModel { result ->
+                                android.widget.Toast.makeText(
+                                    this@AssistantSettingsActivity,
+                                    result,
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
                         onAssistantRetryLoad = { viewModel.retryAssistantModelLoad() },
                         onOpenDiagnostics = {
                             try {

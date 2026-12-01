@@ -1,5 +1,7 @@
 package com.example.foz.model
 
+import java.util.Locale
+
 /** Which on-device runtime a spec runs on. */
 enum class ModelRuntime {
     /** Legacy MediaPipe LLM Inference API (.task bundles). */
@@ -7,6 +9,13 @@ enum class ModelRuntime {
 
     /** LiteRT-LM (.litertlm): native chat templates, modern model zoo. */
     LITERT_LM
+}
+
+/** Chat template family for `.task` models (LiteRT-LM applies its own). */
+enum class ModelFamily {
+    GEMMA,
+    QWEN_CHATML,
+    NATIVE
 }
 
 /**
@@ -24,7 +33,8 @@ data class ModelSpec(
     val maxTokens: Int,
     /** Gemma repos are license-gated on HuggingFace; Qwen is not. */
     val needsToken: Boolean,
-    val runtime: ModelRuntime = ModelRuntime.MEDIAPIPE_TASK
+    val runtime: ModelRuntime = ModelRuntime.MEDIAPIPE_TASK,
+    val family: ModelFamily = ModelFamily.GEMMA
 )
 
 object ModelCatalog {
@@ -65,7 +75,8 @@ object ModelCatalog {
         approxBytes = 1524L * MB,
         minTotalRamBytes = 4L * GB,
         maxTokens = 1280,
-        needsToken = false
+        needsToken = false,
+        family = ModelFamily.QWEN_CHATML
     )
 
     /** Low-RAM option; Apache-2.0 so it needs no HuggingFace token. */
@@ -77,7 +88,8 @@ object ModelCatalog {
         approxBytes = 547L * MB,
         minTotalRamBytes = 2L * GB,
         maxTokens = 1280,
-        needsToken = false
+        needsToken = false,
+        family = ModelFamily.QWEN_CHATML
     )
 
     /**
@@ -93,7 +105,8 @@ object ModelCatalog {
         minTotalRamBytes = 3L * GB,
         maxTokens = 4096,
         needsToken = false,
-        runtime = ModelRuntime.LITERT_LM
+        runtime = ModelRuntime.LITERT_LM,
+        family = ModelFamily.NATIVE
     )
 
     /** LFM 2.5 1.2B: strong multilingual (pt-BR candidate), 4096 ctx, int4. */
@@ -106,7 +119,8 @@ object ModelCatalog {
         minTotalRamBytes = 4L * GB,
         maxTokens = 4096,
         needsToken = false,
-        runtime = ModelRuntime.LITERT_LM
+        runtime = ModelRuntime.LITERT_LM,
+        family = ModelFamily.NATIVE
     )
 
     /** Flagship of the new runtime: biggest quality jump, big-RAM devices. */
@@ -119,7 +133,8 @@ object ModelCatalog {
         minTotalRamBytes = 6L * GB,
         maxTokens = 2048,
         needsToken = false,
-        runtime = ModelRuntime.LITERT_LM
+        runtime = ModelRuntime.LITERT_LM,
+        family = ModelFamily.NATIVE
     )
 
     val ALL: List<ModelSpec> = listOf(
@@ -132,21 +147,50 @@ object ModelCatalog {
     fun byId(id: String?): ModelSpec =
         ALL.firstOrNull { it.id == id } ?: DEFAULT
 
-    /** Maps a model file on disk (incl. legacy sideload names) to its spec. */
+    /** Maps a known model file on disk (incl. legacy sideload names) to its spec. */
     fun byFileName(fileName: String?): ModelSpec? {
-        if (fileName == null) return null
+        if (fileName.isNullOrBlank()) return null
+        ALL.firstOrNull { it.fileName.equals(fileName, ignoreCase = true) }?.let { return it }
+        val name = fileName.lowercase(Locale.ROOT)
         return when {
-            fileName.equals(GEMMA_1B.fileName, ignoreCase = true) -> GEMMA_1B
-            fileName.equals(GEMMA_1B_CLASSIC.fileName, ignoreCase = true) -> GEMMA_1B_CLASSIC
-            fileName.equals(QWEN_15B.fileName, ignoreCase = true) -> QWEN_15B
-            fileName.equals(QWEN_05B.fileName, ignoreCase = true) -> QWEN_05B
-            fileName.equals(QWEN3_06B.fileName, ignoreCase = true) -> QWEN3_06B
-            fileName.equals(LFM25_12B.fileName, ignoreCase = true) -> LFM25_12B
-            fileName.equals(GEMMA4_E2B.fileName, ignoreCase = true) -> GEMMA4_E2B
-            // Legacy name used by our own setup instructions before the catalog.
-            fileName.equals("gemma-3-1b-it-int4.task", ignoreCase = true) -> GEMMA_1B_CLASSIC
+            name.contains("qwen2.5-1.5b") || name.contains("qwen2-1.5b") -> QWEN_15B
+            name.contains("qwen2.5-0.5b") || name.contains("qwen2-0.5b") -> QWEN_05B
+            name.contains("qwen3-0.6b") && name.endsWith(".litertlm") -> QWEN3_06B
+            name.contains("lfm2.5-1.2b") && name.endsWith(".litertlm") -> LFM25_12B
+            name.contains("gemma-4-e2b") && name.endsWith(".litertlm") -> GEMMA4_E2B
+            name.contains("gemma3-1b") || name.contains("gemma-3-1b") ->
+                if (name.contains("ekv2048")) GEMMA_1B else GEMMA_1B_CLASSIC
             else -> null
         }
+    }
+
+    /**
+     * Best-effort spec for any local file. Unknown files get a synthetic spec
+     * so the runtime and chat template are still chosen sensibly instead of
+     * silently falling back to Gemma's settings.
+     */
+    fun forFile(fileName: String): ModelSpec {
+        byFileName(fileName)?.let { return it }
+        val name = fileName.lowercase(Locale.ROOT)
+        val litertLm = name.endsWith(".litertlm")
+        val qwen = name.contains("qwen")
+        val base = when {
+            qwen -> QWEN_15B
+            litertLm -> GEMMA4_E2B
+            else -> GEMMA_1B_CLASSIC
+        }
+        return base.copy(
+            id = "custom:$fileName",
+            displayName = fileName,
+            fileName = fileName,
+            runtime = if (litertLm) ModelRuntime.LITERT_LM else ModelRuntime.MEDIAPIPE_TASK,
+            family = when {
+                litertLm -> ModelFamily.NATIVE
+                qwen -> ModelFamily.QWEN_CHATML
+                else -> ModelFamily.GEMMA
+            },
+            needsToken = false
+        )
     }
 
     /** Non-null warning when the device probably cannot run [spec]. */

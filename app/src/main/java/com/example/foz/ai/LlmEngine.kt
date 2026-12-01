@@ -13,6 +13,12 @@ interface LlmEngine {
     val isLoaded: Boolean
 
     /**
+     * Token count for [text] using the loaded model's tokenizer when
+     * available; otherwise a conservative estimate.
+     */
+    fun countTokens(text: String): Int = estimateTokens(text)
+
+    /**
      * True when the engine can run [chat] with per-model chat templates
      * (LiteRT-LM). False means callers must fall back to fully formatted
      * prompts via [generateStreaming].

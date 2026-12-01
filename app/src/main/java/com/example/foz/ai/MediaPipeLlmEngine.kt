@@ -68,6 +68,15 @@ class MediaPipeLlmEngine : LlmEngine {
         )
     }
 
+    override fun countTokens(text: String): Int {
+        val engine = llmInference ?: return estimateTokens(text)
+        return try {
+            engine.sizeInTokens(text).coerceAtLeast(0)
+        } catch (_: Throwable) {
+            estimateTokens(text)
+        }
+    }
+
     override fun generateStreaming(prompt: String, onPartial: (String) -> Unit): String {
         val engine = llmInference ?: error("Model is not loaded")
         // MediaPipe does not tolerate concurrent generation on one engine
@@ -76,7 +85,8 @@ class MediaPipeLlmEngine : LlmEngine {
             val session = LlmInferenceSession.createFromOptions(
                 engine,
                 LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTemperature(0.7f)
+                    // Lower temperature keeps the JSON tool-call format stable.
+                    .setTemperature(0.3f)
                     .setTopK(40)
                     .setTopP(0.95f)
                     .build()

@@ -24,6 +24,7 @@
     <string name="settings_assistant_free_memory">Liberar memória agora</string>
     <string name="settings_assistant_memory">Lembrar informações sobre mim</string>
     <string name="settings_assistant_memory_viewer">Informações lembradas</string>
+    <string name="settings_assistant_test_model">Testar modelo</string>
     <string name="memory_viewer_loading">Carregando…</string>
     <string name="memory_viewer_empty">Nada lembrado ainda.</string>
     <string name="memory_clear_subject">Limpar</string>
@@ -107,6 +108,7 @@
     <string name="diagnostics_share">Compartilhar relatório</string>
     <string name="diagnostics_thread">Thread</string>
     <string name="assistant_error_generating">Desculpe, não consegui responder. Tente novamente.</string>
+    <string name="assistant_error_no_output">O modelo não retornou resposta. O contexto pode estar cheio ou o arquivo pode ser incompatível. Tente um modelo com mais contexto.</string>
     <string name="assistant_error_complex">Isso foi complexo demais para eu encadear. Tente dividir em etapas menores.</string>
     <string name="assistant_error_permission_denied">A permissão foi negada, então não posso fazer isso.</string>
 

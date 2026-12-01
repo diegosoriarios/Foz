@@ -17,8 +17,12 @@ import com.example.foz.ai.LoadCrashPolicy
 import com.example.foz.ai.LlmEngine
 import com.example.foz.ai.MediaPipeLlmEngine
 import com.example.foz.ai.ToolCall
+import com.example.foz.ai.ToolGroup
 import com.example.foz.ai.ToolRegistry
 import com.example.foz.ai.ToolResult
+import com.example.foz.ai.formatPrompt
+import com.example.foz.ai.selectToolGroups
+import com.example.foz.ai.stripStopTokens
 import com.example.foz.data.AppRepository
 import com.example.foz.data.CalendarRepository
 import com.example.foz.data.ContactsRepository
@@ -67,6 +71,10 @@ class AssistantManager private constructor(private val appContext: Context) {
     /** Swapped when the selected model needs the other runtime. */
     @Volatile
     private var engine: LlmEngine = MediaPipeLlmEngine()
+
+    /** Spec of the active model (chat template, context size, runtime). */
+    @Volatile
+    private var activeSpec: ModelSpec = ModelCatalog.DEFAULT
     private val prefsManager = PrefsManager(appContext)
     private val voice = SpeechRecognizerManager(appContext)
     private val tts = TtsManager(appContext)
@@ -330,6 +338,7 @@ class AssistantManager private constructor(private val appContext: Context) {
 
     private fun onModelDownloaded(spec: ModelSpec) {
         scope.launch {
+            activeSpec = spec
             prefsManager.setAssistantModelFileName(spec.fileName)
             prefsManager.setAssistantModelId(spec.id)
             _state.update {
@@ -347,6 +356,7 @@ class AssistantManager private constructor(private val appContext: Context) {
         scope.launch {
             engine.close()
             cancelRequested = false
+            activeSpec = spec
             prefsManager.setAssistantModelFileName(spec.fileName)
             prefsManager.setAssistantModelId(spec.id)
             _state.update {
@@ -440,7 +450,10 @@ class AssistantManager private constructor(private val appContext: Context) {
             _state.update { it.copy(status = AssistantRuntimeModelStatus.COPYING, error = null) }
             try {
                 val fileName = withContext(Dispatchers.IO) { copyModelToInternalStorage(uri) }
+                val spec = ModelCatalog.forFile(fileName)
+                activeSpec = spec
                 prefsManager.setAssistantModelFileName(fileName)
+                prefsManager.setAssistantModelId(spec.id)
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to copy model file", t)
                 _state.update {
@@ -516,6 +529,7 @@ class AssistantManager private constructor(private val appContext: Context) {
         modelDownloader.cancel()
         suspendedQuery = null
         cancelIdleUnload()
+        activeSpec = ModelCatalog.DEFAULT
         scope.launch {
             prefsManager.setAssistantModelFileName(null)
             _state.update {
@@ -606,8 +620,8 @@ class AssistantManager private constructor(private val appContext: Context) {
             _state.update { it.copy(status = AssistantRuntimeModelStatus.LOADING, error = null) }
             try {
                 prefsManager.setAssistantLoadStartTimestamp(System.currentTimeMillis())
-                val spec = ModelCatalog.byFileName(file.name)
-                    ?: ModelCatalog.byId(prefsManager.assistantModelIdSync())
+                val spec = ModelCatalog.forFile(file.name)
+                activeSpec = spec
                 val activeEngine = ensureEngineFor(spec)
                 Log.i(TAG, "Loading model ${file.name} with maxTokens=${spec.maxTokens}")
                 // Breadcrumb: survives a native death during load so the
@@ -748,6 +762,14 @@ class AssistantManager private constructor(private val appContext: Context) {
                 // collapses to the bubble and stays out of the way until the
                 // task finishes or needs the user.
                 var screenActing = false
+                // Pick tool groups from the original request so the prompt fits
+                // small contexts (Qwen 2.5 1.5B has only 1280 tokens).
+                val firstUserText = loopHistory.firstOrNull { it.isFromUser }?.text.orEmpty()
+                val screenEnabled =
+                    prefsManager.assistantScreenControlEnabledSync() ||
+                        prefsManager.assistantScreenContextEnabledSync()
+                val toolGroups = selectToolGroups(firstUserText, screenEnabled)
+                var promptTokens = 0
                 while (true) {
                     if (iterations >= MAX_TOOL_ITERATIONS) {
                         appendAssistantMessage(appContext.getString(R.string.assistant_error_complex))
@@ -787,20 +809,27 @@ class AssistantManager private constructor(private val appContext: Context) {
                                     val last = loopHistory.lastOrNull()
                                         ?: AssistantMessage(isFromUser = true, text = "")
                                     engine.chat(
-                                        systemPrompt = buildSystemPrompt(),
+                                        systemPrompt = buildSystemPrompt(
+                                            groups = toolGroups,
+                                            compact = true,
+                                            includeTools = true,
+                                            includeMemory = memoryEnabled
+                                        ),
                                         history = loopHistory.dropLast(1),
                                         input = last.text,
                                         onPartial = onPartial
                                     )
                                 } else {
-                                    engine.generateStreaming(buildPrompt(loopHistory), onPartial)
+                                    val built = buildBudgetedPrompt(loopHistory, toolGroups)
+                                    promptTokens = built.tokens
+                                    engine.generateStreaming(built.text, onPartial)
                                 }
                             }
                         }
                         val cancelled = cancelRequested
                         cancelRequested = false
                         _state.update { it.copy(partialAnswer = null) }
-                        val candidate = output.trim().removeSuffix("<end_of_turn>").trim()
+                        val candidate = stripStopTokens(activeSpec.family, output)
                         if (cancelled) {
                             when {
                                 candidate.isBlank() -> appendAssistantMessage(
@@ -817,7 +846,19 @@ class AssistantManager private constructor(private val appContext: Context) {
                         val parsed = toolRegistry.parseToolCall(candidate)
                         if (parsed == null) {
                             if (candidate.isBlank()) {
-                                appendAssistantMessage(appContext.getString(R.string.assistant_error_generating))
+                                ErrorHub.record(
+                                    "blank output model=${activeSpec.id} ctx=${activeSpec.maxTokens} " +
+                                        "prompt≈$promptTokens tokens"
+                                )
+                                val fallback = fallbackAnswer(firstUserText)
+                                if (fallback.isNotBlank()) {
+                                    appendAssistantMessage(fallback)
+                                    maybeExtractMemory(loopHistory, fallback)
+                                } else {
+                                    appendAssistantMessage(
+                                        appContext.getString(R.string.assistant_error_no_output)
+                                    )
+                                }
                             } else {
                                 appendAssistantMessage(candidate)
                                 maybeExtractMemory(loopHistory, candidate)
@@ -927,6 +968,10 @@ class AssistantManager private constructor(private val appContext: Context) {
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Query processing failed", t)
+                ErrorHub.record(
+                    "query failed model=${activeSpec.id}: " +
+                        "${t.javaClass.simpleName}: ${t.message?.take(120)}"
+                )
                 appendAssistantMessage(appContext.getString(R.string.assistant_error_generating))
             } finally {
                 _state.update { it.copy(thinking = false, agentActing = false) }
@@ -979,6 +1024,27 @@ class AssistantManager private constructor(private val appContext: Context) {
             cancelRequested = true
             _state.update { it.copy(agentActing = false) }
             engine.cancelGeneration()
+        }
+    }
+
+    /**
+     * Runs a minimal no-tools prompt so the user can verify the selected model
+     * actually produces output. Reports via [onResult] on the main thread.
+     */
+    fun runSelfTest(onResult: (String) -> Unit) {
+        scope.launch {
+            val summary = if (!engine.isLoaded) {
+                appContext.getString(R.string.assistant_error_not_ready)
+            } else {
+                val answer = fallbackAnswer("Reply with the single word OK.")
+                if (answer.isBlank()) {
+                    "No output (ctx ${activeSpec.maxTokens})"
+                } else {
+                    "\"${answer.take(60)}\" (ctx ${activeSpec.maxTokens})"
+                }
+            }
+            ErrorHub.record("model test ${activeSpec.id}: $summary")
+            withContext(Dispatchers.Main) { onResult(summary) }
         }
     }
 
@@ -1151,21 +1217,99 @@ class AssistantManager private constructor(private val appContext: Context) {
         _messages.value = emptyList()
     }
 
-    private fun buildPrompt(history: List<AssistantMessage>): String {
-        val builder = StringBuilder()
-        builder.append("<start_of_turn>user\n")
-        builder.append(buildSystemPrompt())
-        builder.append("<end_of_turn>\n")
-        builder.append("<start_of_turn>model\nUnderstood.<end_of_turn>\n")
-        history.forEach { message ->
-            val role = if (message.isFromUser) "user" else "model"
-            builder.append("<start_of_turn>").append(role).append("\n")
-            val budget = if (isScreenSnapshot(message.text)) MAX_SNAPSHOT_CHARS else MAX_MESSAGE_CHARS
-            builder.append(message.text.trim().take(budget))
-            builder.append("<end_of_turn>\n")
+    private data class BuiltPrompt(val text: String, val tokens: Int)
+
+    /**
+     * Builds a prompt that fits the active model's context. Tries the full
+     * tool+memory prompt first, then drops memory, then narrows to the topic's
+     * own tools, then trims. History is added newest-first within budget.
+     */
+    private fun buildBudgetedPrompt(
+        history: List<AssistantMessage>,
+        groups: Set<ToolGroup>
+    ): BuiltPrompt {
+        val maxTokens = activeSpec.maxTokens.coerceAtLeast(512)
+        val reserve = (maxTokens / 4).coerceIn(192, 512)
+        val budget = (maxTokens - reserve).coerceAtLeast(256)
+
+        var system = buildSystemPrompt(
+            groups, compact = true, includeTools = true, includeMemory = memoryEnabled
+        )
+        if (engine.countTokens(system) > budget) {
+            system = buildSystemPrompt(
+                groups, compact = true, includeTools = true, includeMemory = false
+            )
         }
-        builder.append("<start_of_turn>model\n")
-        return builder.toString()
+        val specific = groups - ToolGroup.CORE
+        if (engine.countTokens(system) > budget && specific.isNotEmpty()) {
+            system = buildSystemPrompt(
+                specific, compact = true, includeTools = true, includeMemory = false
+            )
+        }
+        if (engine.countTokens(system) > budget) {
+            system = buildSystemPrompt(
+                emptySet(), compact = true, includeTools = false, includeMemory = false
+            )
+        }
+        if (engine.countTokens(system) > budget) {
+            system = trimToTokens(system, budget)
+        }
+
+        val selected = ArrayList<AssistantMessage>()
+        var used = engine.countTokens(system)
+        for (message in history.asReversed()) {
+            val cap = if (isScreenSnapshot(message.text)) MAX_SNAPSHOT_CHARS else MAX_MESSAGE_CHARS
+            val text = message.text.trim().take(cap)
+            val tokens = engine.countTokens(text) + 4
+            if (used + tokens > budget) break
+            selected.add(0, message.copy(text = text))
+            used += tokens
+        }
+        if (selected.isEmpty()) {
+            history.lastOrNull()?.let { newest ->
+                val cap = if (isScreenSnapshot(newest.text)) MAX_SNAPSHOT_CHARS else MAX_MESSAGE_CHARS
+                val available = (budget - used).coerceAtLeast(64)
+                selected.add(
+                    newest.copy(text = trimToTokens(newest.text.trim().take(cap), available))
+                )
+            }
+        }
+        val prompt = formatPrompt(activeSpec.family, system, selected)
+        return BuiltPrompt(prompt, engine.countTokens(prompt))
+    }
+
+    private fun trimToTokens(text: String, maxTokens: Int): String {
+        if (maxTokens <= 0) return ""
+        if (engine.countTokens(text) <= maxTokens) return text
+        var end = text.length
+        while (end > 0 && engine.countTokens(text.substring(0, end)) > maxTokens) {
+            end = (end * 8) / 10
+        }
+        return text.substring(0, end).trimEnd()
+    }
+
+    private fun buildSystemPrompt(
+        groups: Set<ToolGroup>,
+        compact: Boolean = true,
+        includeTools: Boolean = true,
+        includeMemory: Boolean = false
+    ): String {
+        val now = LocalDateTime.now()
+        val formatted = now.format(
+            DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy, h:mm a", Locale.getDefault())
+        )
+        var prompt = SYSTEM_PROMPT_TEMPLATE.format(formatted)
+        if (includeTools) {
+            prompt += toolRegistry.promptSection(
+                toolRegistry.toolNamesForGroups(groups),
+                compact = compact
+            ) + "\n"
+        }
+        if (includeMemory && memoryEnabled) {
+            val factsBySubject = MemoryStore.SUBJECTS.associateWith { memoryStore.readSubject(it) }
+            MemoryPrompts.memorySection(factsBySubject)?.let { prompt += it }
+        }
+        return prompt
     }
 
     private fun isScreenSnapshot(text: String): Boolean =
@@ -1183,16 +1327,32 @@ class AssistantManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun buildSystemPrompt(): String {
-        val now = LocalDateTime.now()
-        val formatted = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy, h:mm a", Locale.getDefault()))
-        val base = SYSTEM_PROMPT_TEMPLATE.format(formatted)
-        var prompt = base + toolRegistry.systemPromptSection + "\n"
-        if (memoryEnabled) {
-            val factsBySubject = MemoryStore.SUBJECTS.associateWith { memoryStore.readSubject(it) }
-            MemoryPrompts.memorySection(factsBySubject)?.let { prompt += it }
+    /** Minimal no-tools turn so chat still works if the main prompt overflows. */
+    private suspend fun fallbackAnswer(userText: String): String {
+        return try {
+            stripStopTokens(activeSpec.family, generateStandalone(MINIMAL_SYSTEM_PROMPT, userText))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Fallback answer failed", t)
+            ""
         }
-        return prompt
+    }
+
+    /** One-turn generation that works for both runtimes and chat templates. */
+    private suspend fun generateStandalone(system: String, user: String): String {
+        return if (engine.supportsChat) {
+            engine.chat(system, emptyList(), user, {})
+        } else {
+            withContext(Dispatchers.Default) {
+                engine.generateStreaming(
+                    formatPrompt(
+                        activeSpec.family,
+                        system,
+                        listOf(AssistantMessage(isFromUser = true, text = user))
+                    ),
+                    {}
+                )
+            }
+        }
     }
 
     // ---------- User memory ----------
@@ -1233,7 +1393,12 @@ class AssistantManager private constructor(private val appContext: Context) {
                     answerText.take(MAX_MESSAGE_CHARS)
                 )
                 val extracted = MemoryPrompts.parseExtraction(
-                    withBusyMarker { engine.generate(prompt) }
+                    withBusyMarker {
+                        generateStandalone(
+                            "You follow instructions exactly and output only what was asked.",
+                            prompt
+                        )
+                    }
                 )
                 if (extracted.isEmpty()) return@launch
                 var added = 0
@@ -1282,6 +1447,10 @@ class AssistantManager private constructor(private val appContext: Context) {
             "screen_back",
             "screen_home"
         )
+
+        private const val MINIMAL_SYSTEM_PROMPT =
+            "You are Foz Assistant. Answer briefly and helpfully in the user's language. " +
+                "If you are not sure, say so."
 
         private val SYSTEM_PROMPT_TEMPLATE =
             "You are Foz Assistant, a personal assistant running fully offline inside the Foz launcher " +
