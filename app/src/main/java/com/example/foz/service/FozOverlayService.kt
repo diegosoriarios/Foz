@@ -121,6 +121,7 @@ class FozOverlayService : Service() {
             AssistantManager.getInstance(applicationContext).state.collect { state ->
                 setBubbleBusy(
                     state.thinking ||
+                        state.agentActing ||
                         state.status == AssistantRuntimeModelStatus.LOADING
                 )
             }
@@ -161,7 +162,7 @@ class FozOverlayService : Service() {
         // Capture what's on screen before our own overlay covers it.
         FozAccessibilityService.stashScreen()
         val intent = Intent(this, AssistantOverlayActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         try {
             startActivity(intent)

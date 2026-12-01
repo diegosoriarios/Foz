@@ -220,7 +220,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 prefsManager.assistantMicButton,
                 prefsManager.assistantBubble,
                 prefsManager.assistantScreenContextEnabled,
-                prefsManager.assistantScreenControlEnabled
+                prefsManager.assistantScreenControlEnabled,
+                prefsManager.assistantScreenOcrEnabled
             ) { values ->
                 AssistantPrefs(
                     values[0] as Boolean,
@@ -231,7 +232,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     values[5] as Boolean,
                     values[6] as Boolean,
                     values[7] as Boolean,
-                    values[8] as Boolean
+                    values[8] as Boolean,
+                    values[9] as Boolean
                 )
             }.collect { prefs ->
                 assistantManager.setAssistantMemoryEnabled(prefs.memoryEnabled)
@@ -246,7 +248,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         assistantMicButtonVisible = prefs.micButton,
                         assistantBubbleEnabled = prefs.bubble,
                         assistantScreenContextEnabled = prefs.screenContext,
-                        assistantScreenControlEnabled = prefs.screenControl
+                        assistantScreenControlEnabled = prefs.screenControl,
+                        assistantScreenOcrEnabled = prefs.screenOcr
                     )
                 }
             }
@@ -264,7 +267,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         assistantPartialText = runtime.partialText,
                         assistantVoiceError = runtime.voiceError,
                         assistantPendingPermission = runtime.pendingPermission,
-                        assistantPendingConfirmation = runtime.pendingConfirmation
+                        assistantPendingConfirmation = runtime.pendingConfirmation,
+                        assistantAgentActing = runtime.agentActing
                     )
                 }
             }
@@ -317,6 +321,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setAssistantScreenControl(enabled: Boolean) {
         viewModelScope.launch { prefsManager.setAssistantScreenControl(enabled) }
+    }
+
+    fun setAssistantScreenOcr(enabled: Boolean) {
+        viewModelScope.launch { prefsManager.setAssistantScreenOcr(enabled) }
     }
 
     private fun updateBubbleService(enabled: Boolean) {
@@ -2329,5 +2337,6 @@ private data class AssistantPrefs(
     val micButton: Boolean,
     val bubble: Boolean,
     val screenContext: Boolean,
-    val screenControl: Boolean
+    val screenControl: Boolean,
+    val screenOcr: Boolean
 )

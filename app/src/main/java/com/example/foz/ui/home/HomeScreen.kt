@@ -669,7 +669,7 @@ fun HomeScreen(
             }
         }
 
-        if (state.assistantPanelOpen) {
+        if (state.assistantPanelOpen && !state.assistantAgentActing) {
             com.example.foz.ui.assistant.AssistantPanel(
                 messages = assistantMessages,
                 thinking = state.assistantThinking,

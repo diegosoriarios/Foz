@@ -96,9 +96,22 @@ class AssistantManager private constructor(private val appContext: Context) {
         reminderScheduler = reminderScheduler,
         memoryStore = memoryStore,
         screenReader = {
-            if (prefsManager.assistantScreenContextEnabledSync()) {
+            if (prefsManager.assistantScreenContextEnabledSync() ||
+                prefsManager.assistantScreenControlEnabledSync()
+            ) {
                 withBusyMarker {
                     com.example.foz.service.FozAccessibilityService.snapshot()
+                }
+            } else {
+                null
+            }
+        },
+        screenReaderFresh = {
+            if (prefsManager.assistantScreenContextEnabledSync() ||
+                prefsManager.assistantScreenControlEnabledSync()
+            ) {
+                withBusyMarker {
+                    com.example.foz.service.FozAccessibilityService.freshSnapshot()
                 }
             } else {
                 null
@@ -218,6 +231,11 @@ class AssistantManager private constructor(private val appContext: Context) {
         scope.launch {
             prefsManager.assistantSpeakResponses.collect { enabled ->
                 setSpeakEnabled(enabled)
+            }
+        }
+        scope.launch {
+            prefsManager.assistantScreenOcrEnabled.collect { enabled ->
+                com.example.foz.service.FozAccessibilityService.ocrAllowed = enabled
             }
         }
         scope.launch {
@@ -726,6 +744,10 @@ class AssistantManager private constructor(private val appContext: Context) {
             try {
                 var pending = resume
                 var iterations = startIterations
+                // True once this query starts touching the screen; the UI
+                // collapses to the bubble and stays out of the way until the
+                // task finishes or needs the user.
+                var screenActing = false
                 while (true) {
                     if (iterations >= MAX_TOOL_ITERATIONS) {
                         appendAssistantMessage(appContext.getString(R.string.assistant_error_complex))
@@ -827,6 +849,14 @@ class AssistantManager private constructor(private val appContext: Context) {
                     // Breadcrumb: names the last tool in flight if the
                     // process dies natively (OCR, gestures, engine).
                     ErrorHub.record("tool: ${toolCall.tool}")
+                    val isScreenTool = toolCall.tool in SCREEN_TOOLS
+                    if (isScreenTool && !screenActing) {
+                        screenActing = true
+                        _state.update { it.copy(agentActing = true) }
+                        // Let the assistant surface step aside so the target
+                        // app is uncovered before the first action lands.
+                        delay(200)
+                    }
                     val result = withContext(Dispatchers.IO) {
                         if (toolCall.tool in SCREEN_TOOLS &&
                             ++screenToolCalls > SCREEN_TOOL_BUDGET
@@ -848,7 +878,11 @@ class AssistantManager private constructor(private val appContext: Context) {
                         is ToolResult.NeedsPermission -> {
                             suspendedQuery = SuspendedQuery(loopHistory, toolCall, iterations)
                             _state.update {
-                                it.copy(thinking = false, pendingPermission = result.permission)
+                                it.copy(
+                                    thinking = false,
+                                    agentActing = false,
+                                    pendingPermission = result.permission
+                                )
                             }
                             return@launch
                         }
@@ -856,7 +890,11 @@ class AssistantManager private constructor(private val appContext: Context) {
                         is ToolResult.NeedsConfirmation -> {
                             suspendedQuery = SuspendedQuery(loopHistory, toolCall, iterations)
                             _state.update {
-                                it.copy(thinking = false, pendingConfirmation = result.label)
+                                it.copy(
+                                    thinking = false,
+                                    agentActing = false,
+                                    pendingConfirmation = result.label
+                                )
                             }
                             return@launch
                         }
@@ -891,7 +929,7 @@ class AssistantManager private constructor(private val appContext: Context) {
                 Log.e(TAG, "Query processing failed", t)
                 appendAssistantMessage(appContext.getString(R.string.assistant_error_generating))
             } finally {
-                _state.update { it.copy(thinking = false) }
+                _state.update { it.copy(thinking = false, agentActing = false) }
                 onAssistantIdle()
             }
         }
@@ -939,6 +977,7 @@ class AssistantManager private constructor(private val appContext: Context) {
     fun stopGeneration() {
         if (_state.value.thinking) {
             cancelRequested = true
+            _state.update { it.copy(agentActing = false) }
             engine.cancelGeneration()
         }
     }
@@ -1102,7 +1141,12 @@ class AssistantManager private constructor(private val appContext: Context) {
         tts.stop()
         suspendedQuery = null
         _state.update {
-            it.copy(pendingPermission = null, pendingConfirmation = null, partialAnswer = null)
+            it.copy(
+                pendingPermission = null,
+                pendingConfirmation = null,
+                partialAnswer = null,
+                agentActing = false
+            )
         }
         _messages.value = emptyList()
     }
@@ -1297,7 +1341,9 @@ data class AssistantRuntimeState(
     val partialText: String? = null,
     val voiceError: String? = null,
     val pendingPermission: String? = null,
-    val pendingConfirmation: String? = null
+    val pendingConfirmation: String? = null,
+    /** Assistant is actively controlling the screen; the UI steps aside. */
+    val agentActing: Boolean = false
 )
 
 /** A query paused mid-loop, waiting for a permission grant or confirmation. */

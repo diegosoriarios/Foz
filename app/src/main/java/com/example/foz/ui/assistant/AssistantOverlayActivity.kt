@@ -1,6 +1,7 @@
 package com.example.foz.ui.assistant
 
 import android.Manifest
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.foz.manager.AssistantManager
 import com.example.foz.ui.theme.FozTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Translucent chat window launched by the floating bubble. Hosts the same
@@ -32,6 +39,13 @@ import com.example.foz.ui.theme.FozTheme
 class AssistantOverlayActivity : AppCompatActivity() {
 
     private val assistantManager by lazy { AssistantManager.getInstance(applicationContext) }
+
+    private val actingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var actingJob: Job? = null
+
+    /** True while this activity has intentionally stepped behind the target app. */
+    private var movedToBack = false
+    private var lastActing = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -47,6 +61,32 @@ class AssistantOverlayActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         com.example.foz.manager.CrashGuard.install(this)
         assistantManager.ensureModelLoaded()
+        lastActing = assistantManager.state.value.agentActing
+        actingJob = actingScope.launch {
+            assistantManager.state.collect { state ->
+                val acting = state.agentActing
+                if (acting && !lastActing && !isFinishing) {
+                    // Stepping aside so the target app is fully reachable.
+                    movedToBack = true
+                    moveTaskToBack(true)
+                } else if (!acting && lastActing && movedToBack && !isFinishing) {
+                    // The task finished or needs the user: bring the panel back.
+                    movedToBack = false
+                    startActivity(
+                        Intent(
+                            this@AssistantOverlayActivity,
+                            AssistantOverlayActivity::class.java
+                        ).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                    Intent.FLAG_ACTIVITY_NEW_TASK
+                            )
+                        }
+                    )
+                }
+                lastActing = acting
+            }
+        }
         setContent {
             FozTheme(
                 darkTheme = isSystemInDarkTheme(),
@@ -66,6 +106,19 @@ class AssistantOverlayActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // If the user brought the panel forward themselves, do not yank it
+        // back automatically when the task ends.
+        movedToBack = false
+    }
+
+    override fun onDestroy() {
+        actingJob?.cancel()
+        actingScope.cancel()
+        super.onDestroy()
     }
 }
 

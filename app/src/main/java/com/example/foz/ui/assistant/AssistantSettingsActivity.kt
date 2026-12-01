@@ -143,6 +143,17 @@ class AssistantSettingsActivity : AppCompatActivity() {
                                 }
                             }
                         },
+                        onAssistantScreenOcrChanged = { viewModel.setAssistantScreenOcr(it) },
+                        onOpenAccessibilitySettings = {
+                            try {
+                                startActivity(
+                                    Intent(
+                                        android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                                    )
+                                )
+                            } catch (_: Exception) {
+                            }
+                        },
                         onAssistantKeepLoadedChanged = { viewModel.setAssistantKeepLoaded(it) },
                         onAssistantMemoryChanged = { viewModel.setAssistantMemory(it) },
                         onAssistantRetryLoad = { viewModel.retryAssistantModelLoad() },

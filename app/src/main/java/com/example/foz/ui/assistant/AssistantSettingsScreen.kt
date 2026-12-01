@@ -62,6 +62,8 @@ fun AssistantSettingsScreen(
     onAssistantBubbleChanged: (Boolean) -> Unit = {},
     onAssistantScreenContextChanged: (Boolean) -> Unit = {},
     onAssistantScreenControlChanged: (Boolean) -> Unit = {},
+    onAssistantScreenOcrChanged: (Boolean) -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
     onAssistantKeepLoadedChanged: (Boolean) -> Unit = {},
     onAssistantMemoryChanged: (Boolean) -> Unit = {},
     onAssistantRetryLoad: () -> Unit = {},
@@ -177,6 +179,22 @@ fun AssistantSettingsScreen(
             description = accessibilityStatusText(state.assistantScreenControlEnabled),
             onClick = { onAssistantScreenControlChanged(!state.assistantScreenControlEnabled) }
         ).takeIf { state.assistantEnabled },
+        SettingsItem.Action(
+            title = stringResource(R.string.settings_assistant_open_accessibility),
+            description = stringResource(
+                if (FozAccessibilityService.isEnabled()) {
+                    R.string.screen_context_active
+                } else {
+                    R.string.screen_context_needs_accessibility
+                }
+            ),
+            onClick = onOpenAccessibilitySettings
+        ).takeIf { state.assistantEnabled },
+        SettingsItem.Toggle(
+            stringResource(R.string.settings_assistant_screen_ocr),
+            state.assistantScreenOcrEnabled,
+            onAssistantScreenOcrChanged
+        ).takeIf { state.assistantEnabled && state.assistantScreenControlEnabled },
         SettingsItem.Action(
             title = stringResource(R.string.settings_diagnostics_title),
             description = stringResource(R.string.settings_diagnostics_description),

@@ -4,11 +4,14 @@ Foz is a custom Android launcher app built with Kotlin and Jetpack Compose.
 
 > **Status: WIP branch** — `feature/personal-assistant` is a work-in-progress
 > branch. The **screen control feature** (assistant tapping/scrolling/typing
-> into other apps) is **not being worked on for now** and is considered
-> experimental/unstable: it is parked while a native crash in the on-device
-> model pipeline is root-caused. Keep **Screen context** and **Screen control**
-> turned OFF in Settings → Personal Assistant on this branch. Everything else
-> (launcher core, assistant chat, tools) works normally.
+> into other apps) is experimental. It now uses the accessibility node tree
+> (real element clicks, not just coordinate taps), waits for the screen to
+> settle between actions, and collapses its own overlay to the bubble while it
+> works so the target app stays reachable. Enable **Screen control** in
+> Settings → Personal Assistant and grant Accessibility access; **Screen OCR
+> fallback** stays off by default because the native OCR pass can crash on
+> some devices. Everything else (launcher core, assistant chat, tools) works
+> normally.
 
 ## Current App Scope
 

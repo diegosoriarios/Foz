@@ -127,6 +127,8 @@
     <string name="acc_assistant_bubble">Open assistant</string>
     <string name="settings_assistant_screen_context">Read screen content</string>
     <string name="settings_assistant_screen_control">Control the screen (experimental)</string>
+    <string name="settings_assistant_screen_ocr">Screen OCR fallback</string>
+    <string name="settings_assistant_open_accessibility">Open Accessibility settings</string>
     <string name="screen_context_active">Active</string>
     <string name="screen_context_needs_accessibility">Enable Foz in Accessibility settings</string>
     <string name="accessibility_service_description">Lets the Foz assistant read the text on your screen when you ask about it. Content is never stored.</string>

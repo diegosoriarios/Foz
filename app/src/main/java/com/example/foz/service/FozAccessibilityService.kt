@@ -11,6 +11,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationCompat
 import com.example.foz.R
@@ -20,6 +21,7 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -44,7 +46,10 @@ class FozAccessibilityService : AccessibilityService() {
         showTransparencyNotice()
     }
 
-    override fun onAccessibilityEvent(event: android.view.accessibility.AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: android.view.accessibility.AccessibilityEvent?) {
+        lastContentChangeMs = SystemClock.uptimeMillis()
+        lastForegroundPackage = event?.packageName?.toString()
+    }
 
     override fun onInterrupt() = Unit
 
@@ -90,6 +95,32 @@ class FozAccessibilityService : AccessibilityService() {
             ?: return "Element $index is not in the last screen read; call read_screen again."
         if (bounds.isEmpty || !Rect.intersects(bounds, screenRect())) {
             return "Element $index is not visible on screen; scroll and read the screen again."
+        }
+        // Prefer a real node click: it works even when gesture injection is
+        // restricted by the OEM and hits the actual element, not just a point.
+        val node = elementRefs[index]
+        if (node != null) {
+            try {
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return "Tapped element $index."
+                }
+            } catch (_: Throwable) {
+            }
+            // Some elements are non-clickable but wrapped by a clickable parent.
+            var parent = try { node.parent } catch (_: Throwable) { null }
+            var depth = 0
+            while (parent != null && depth < 4) {
+                try {
+                    if (parent.isClickable &&
+                        parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    ) {
+                        return "Tapped element $index."
+                    }
+                } catch (_: Throwable) {
+                }
+                parent = try { parent.parent } catch (_: Throwable) { null }
+                depth++
+            }
         }
         return if (dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())) {
             "Tapped element $index."
@@ -202,12 +233,14 @@ class FozAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun dispatchTap(x: Float, y: Float): Boolean {
+        // A tiny non-zero stroke is accepted by every version; a zero-length
+        // path is treated as empty and can be rejected or cancelled.
         val path = Path().apply {
             moveTo(x, y)
-            lineTo(x, y)
+            lineTo(x + 1f, y + 1f)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
             .build()
         return dispatchGestureAwaitResult(gesture)
     }
@@ -286,6 +319,8 @@ class FozAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        pendingSnapshot = null
+        clearElements()
         hideTransparencyNotice()
         super.onDestroy()
     }
@@ -334,8 +369,81 @@ class FozAccessibilityService : AccessibilityService() {
         /** Bounds by element index for the most recent snapshot (tree or OCR). */
         private val elementBounds = ConcurrentHashMap<Int, Rect>()
 
+        /** Live node per element index so taps can click the real element. */
+        private val elementRefs = ConcurrentHashMap<Int, AccessibilityNodeInfo>()
+
+        /** Off by default: the ML Kit OCR pass is native and crash-prone. */
+        @Volatile
+        var ocrAllowed: Boolean = false
+
+        @Volatile
+        private var lastContentChangeMs: Long = 0L
+
+        @Volatile
+        private var lastForegroundPackage: String? = null
+
         /** True only when the user enabled Foz in system Accessibility settings. */
         fun isEnabled(): Boolean = instance != null
+
+        /** Last time an accessibility event reported a content change. */
+        fun lastContentChangeAt(): Long = lastContentChangeMs
+
+        private fun clearElements() {
+            elementBounds.clear()
+            elementRefs.values.forEach { node ->
+                try {
+                    node.recycle()
+                } catch (_: Throwable) {
+                }
+            }
+            elementRefs.clear()
+        }
+
+        /**
+         * Waits until the target window content stops changing (two equal
+         * signatures ~250 ms apart) or [timeoutMs] elapses. Called after every
+         * action so the feedback snapshot reflects the settlement, not a
+         * mid-transition frame.
+         */
+        suspend fun settle(timeoutMs: Long = 1500L) {
+            val service = instance ?: return
+            val start = SystemClock.uptimeMillis()
+            var lastSignature: String? = null
+            var stableSince = start
+            while (SystemClock.uptimeMillis() - start < timeoutMs) {
+                val root = service.nonFozRoot()
+                val signature = if (root == null) {
+                    "<no-screen>"
+                } else {
+                    buildString {
+                        append(root.packageName).append('|')
+                        collectSignature(root, this)
+                    }
+                }
+                val now = SystemClock.uptimeMillis()
+                if (signature != lastSignature) {
+                    lastSignature = signature
+                    stableSince = now
+                } else if (now - stableSince >= 250) {
+                    return
+                }
+                delay(100)
+            }
+        }
+
+        /** Cheap content fingerprint used by [settle]. */
+        private fun collectSignature(node: AccessibilityNodeInfo, sb: StringBuilder) {
+            if (sb.length > 800) return
+            val label = node.text?.toString() ?: node.contentDescription?.toString()
+            if (!label.isNullOrBlank()) sb.append(label.take(40)).append(';')
+            val childCount = try { node.childCount } catch (_: Throwable) { 0 }
+            for (i in 0 until childCount.coerceAtMost(20)) {
+                try {
+                    node.getChild(i)?.let { collectSignature(it, sb) }
+                } catch (_: Throwable) {
+                }
+            }
+        }
 
         /**
          * Stashes a tree-only snapshot of the current screen BEFORE Foz's own
@@ -372,7 +480,7 @@ class FozAccessibilityService : AccessibilityService() {
          */
         suspend fun performAction(action: String, arg: String): String? {
             val service = instance ?: return null
-            return when (action) {
+            val outcome = when (action) {
                 "tap" -> service.tap(arg)
                 "tap_element" -> service.tapElement(arg)
                 "type_text" -> service.typeText(arg)
@@ -385,6 +493,9 @@ class FozAccessibilityService : AccessibilityService() {
                     else "Could not press home."
                 else -> "Unknown screen action."
             }
+            // Let the next window/tree settle before the caller reads it back.
+            settle()
+            return outcome
         }
 
         @Volatile
@@ -422,7 +533,7 @@ class FozAccessibilityService : AccessibilityService() {
             if (!body.isNullOrEmpty() && body.length >= SPARSE_BODY_CHARS) {
                 return header(name) + body
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (ocrAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 // Breadcrumb: ML Kit OCR runs native code that has been
                 // implicated in native deaths; the entry survives the crash.
                 ErrorHub.record("OCR pass ($name)")
@@ -442,7 +553,7 @@ class FozAccessibilityService : AccessibilityService() {
          */
         private fun walk(root: AccessibilityNodeInfo): String? {
             val service = instance ?: return null
-            elementBounds.clear()
+            clearElements()
             val sb = StringBuilder()
             val bounds = Rect()
             val stack = ArrayDeque<AccessibilityNodeInfo>()
@@ -458,6 +569,10 @@ class FozAccessibilityService : AccessibilityService() {
                     index++
                     node.getBoundsInScreen(bounds)
                     elementBounds[index] = Rect(bounds)
+                    try {
+                        elementRefs[index] = AccessibilityNodeInfo.obtain(node)
+                    } catch (_: Throwable) {
+                    }
                     val kind = when {
                         node.isEditable -> "input"
                         node.isClickable -> "button"
@@ -501,7 +616,7 @@ class FozAccessibilityService : AccessibilityService() {
             }
             bitmap.recycle()
             text ?: return null
-            elementBounds.clear()
+            clearElements()
             val sb = StringBuilder()
             var index = 0
             outer@ for (block in text.textBlocks) {

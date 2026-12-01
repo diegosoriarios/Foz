@@ -58,6 +58,7 @@ class PrefsManager(private val context: Context) {
     private val assistantBubbleKey = booleanPreferencesKey("assistant_bubble")
     private val assistantScreenContextKey = booleanPreferencesKey("assistant_screen_context")
     private val assistantScreenControlKey = booleanPreferencesKey("assistant_screen_control")
+    private val assistantScreenOcrKey = booleanPreferencesKey("assistant_screen_ocr")
     private val assistantKeepLoadedKey = booleanPreferencesKey("assistant_keep_loaded")
     private val assistantHistoryKey = stringPreferencesKey("assistant_history")
     private val assistantModelIdKey = stringPreferencesKey("assistant_model_id")
@@ -289,11 +290,18 @@ class PrefsManager(private val context: Context) {
         prefs[assistantScreenControlKey] ?: false
     }
 
+    val assistantScreenOcrEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[assistantScreenOcrKey] ?: false
+    }
+
     suspend fun assistantScreenContextEnabledSync(): Boolean =
         assistantScreenContextEnabled.first()
 
     suspend fun assistantScreenControlEnabledSync(): Boolean =
         assistantScreenControlEnabled.first()
+
+    suspend fun assistantScreenOcrEnabledSync(): Boolean =
+        assistantScreenOcrEnabled.first()
 
     val assistantHistory: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[assistantHistoryKey] ?: ""
@@ -817,6 +825,12 @@ class PrefsManager(private val context: Context) {
     suspend fun setAssistantScreenControl(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[assistantScreenControlKey] = enabled
+        }
+    }
+
+    suspend fun setAssistantScreenOcr(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[assistantScreenOcrKey] = enabled
         }
     }
 

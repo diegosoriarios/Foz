@@ -60,6 +60,8 @@ class ToolRegistry(
     private val reminderScheduler: ReminderScheduler,
     private val memoryStore: MemoryStore,
     private val screenReader: (suspend () -> String?)? = null,
+    /** Fresh (never stashed) snapshot used as feedback after an action. */
+    private val screenReaderFresh: (suspend () -> String?)? = null,
     private val screenAction: (suspend (action: String, arg: String) -> String?)? = null,
     private val weatherProvider: suspend () -> WeatherModel?,
     private val findApp: suspend (String) -> AppInfo?,
@@ -449,7 +451,7 @@ class ToolRegistry(
                 "Screen control requires Foz to be enabled in the system Accessibility settings."
             )
         val result = JSONObject().put("result", outcome)
-        screenReader?.invoke()?.let { result.put("screen", it) }
+        (screenReaderFresh?.invoke() ?: screenReader?.invoke())?.let { result.put("screen", it) }
         return ToolResult.Success(result)
     }
 
